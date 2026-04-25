@@ -1,4 +1,5 @@
 import { queryKeys } from '@/lib/queryClient';
+import { uploadReceipt } from '@/lib/receiptStorage';
 import { Category, RecurringFrequency, supabase } from '@/lib/supabase';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 
@@ -7,6 +8,7 @@ type CreateTransactionParams = {
   amount: number;
   description: string;
   transactionDate: Date;
+  receiptUri?: string | null;
 };
 
 type CreateRecurringParams = {
@@ -27,10 +29,6 @@ async function getUserId(): Promise<string> {
   return user.id;
 }
 
-/**
- * Encapsule la création d'une transaction (one-shot ou récurrente).
- * Sépare la logique métier de l'écran d'ajout.
- */
 export function useCreateTransaction() {
   const queryClient = useQueryClient();
 
@@ -41,9 +39,15 @@ export function useCreateTransaction() {
   };
 
   const createTransaction = useMutation({
-    mutationFn: async ({ category, amount, description, transactionDate }: CreateTransactionParams) => {
+    mutationFn: async ({
+      category,
+      amount,
+      description,
+      transactionDate,
+      receiptUri,
+    }: CreateTransactionParams) => {
       const userId = await getUserId();
-      const { error } = await supabase
+      const { data, error } = await supabase
         .from('transactions')
         .insert({
           user_id: userId,
@@ -51,8 +55,21 @@ export function useCreateTransaction() {
           amount: signedAmount(category, amount),
           description: description || `Transaction ${category.title}`,
           transaction_date: transactionDate.toISOString(),
-        });
+        })
+        .select()
+        .single();
       if (error) throw error;
+
+      // Upload optionnel du ticket : non bloquant, en best-effort
+      if (receiptUri && data?.id) {
+        const receiptUrl = await uploadReceipt(receiptUri, data.id);
+        if (receiptUrl) {
+          await supabase
+            .from('transactions')
+            .update({ receipt_url: receiptUrl })
+            .eq('id', data.id);
+        }
+      }
     },
     onSuccess: invalidate,
   });

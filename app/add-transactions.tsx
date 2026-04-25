@@ -2,18 +2,22 @@ import { AmountInput } from '@/components/AmountInput';
 import { CategorySelector } from '@/components/CategorySelector';
 import { DatePickerField } from '@/components/DatePickerField';
 import { FrequencySelector } from '@/components/FrequencySelector';
+import { SuggestionsList } from '@/components/SuggestionsList';
 import { IconSymbol } from '@/components/ui/icon-symbol';
 import { useTheme } from '@/contexts/ThemeContext';
 import { useToast } from '@/contexts/ToastContext';
 import { useCategories } from '@/hooks/useCategories';
 import { useCreateTransaction } from '@/hooks/useCreateTransaction';
 import { useReceiptScanner } from '@/hooks/useReceiptScanner';
+import { useTransactions } from '@/hooks/useTransactions';
+import { suggestCategoryFor, useTransactionSuggestions } from '@/hooks/useTransactionSuggestions';
 import { haptic } from '@/lib/haptics';
 import { RecurringFrequency } from '@/lib/supabase';
 import { router } from 'expo-router';
 import { useMemo, useState } from 'react';
 import {
   Alert,
+  Image,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
@@ -38,6 +42,7 @@ export default function AddTransactionScreen() {
   const toast = useToast();
 
   const { categories } = useCategories();
+  const { transactions } = useTransactions();
   const { createTransaction, createRecurring, isCreating } = useCreateTransaction();
   const { scan, scanning } = useReceiptScanner();
   const [amount, setAmount] = useState('');
@@ -46,6 +51,25 @@ export default function AddTransactionScreen() {
   const [transactionDate, setTransactionDate] = useState<Date>(new Date());
   const [isRecurring, setIsRecurring] = useState(false);
   const [frequency, setFrequency] = useState<RecurringFrequency>('monthly');
+  const [receiptUri, setReceiptUri] = useState<string | null>(null);
+
+  const suggestions = useTransactionSuggestions(description, categories);
+
+  const handleDescriptionChange = (value: string) => {
+    setDescription(value);
+    // Auto-catégorisation : si pas encore de catégorie sélectionnée et qu'on a un match
+    if (!selectedCategory && value.length >= 3) {
+      const suggested = suggestCategoryFor(value, transactions);
+      if (suggested) setSelectedCategory(suggested);
+    }
+  };
+
+  const applySuggestion = (s: typeof suggestions[number]) => {
+    haptic.light();
+    setDescription(s.description);
+    setAmount(s.amount.toFixed(2));
+    setSelectedCategory(s.categoryId);
+  };
 
   const handleScan = () => {
     haptic.light();
@@ -54,24 +78,29 @@ export default function AddTransactionScreen() {
         text: 'Prendre une photo',
         onPress: async () => {
           const result = await scan('camera');
-          if (result) applyScanResult(result.data);
+          if (result) applyScanResult(result);
         },
       },
       {
         text: 'Choisir dans la galerie',
         onPress: async () => {
           const result = await scan('library');
-          if (result) applyScanResult(result.data);
+          if (result) applyScanResult(result);
         },
       },
       { text: 'Annuler', style: 'cancel' },
     ]);
   };
 
-  const applyScanResult = (data: { amount: number | null; date: Date | null; merchant: string | null }) => {
+  const applyScanResult = (result: {
+    data: { amount: number | null; date: Date | null; merchant: string | null };
+    imageUri: string;
+  }) => {
+    const { data, imageUri } = result;
     if (data.amount !== null) setAmount(data.amount.toFixed(2));
     if (data.date !== null) setTransactionDate(data.date);
     if (data.merchant && !description) setDescription(data.merchant);
+    setReceiptUri(imageUri);
   };
 
   const handleSubmit = async () => {
@@ -101,7 +130,13 @@ export default function AddTransactionScreen() {
         haptic.success();
         toast.success('Transaction récurrente créée');
       } else {
-        await createTransaction({ category, amount: parsedAmount, description, transactionDate });
+        await createTransaction({
+          category,
+          amount: parsedAmount,
+          description,
+          transactionDate,
+          receiptUri,
+        });
         haptic.success();
         toast.success('Transaction ajoutée');
       }
@@ -140,22 +175,45 @@ export default function AddTransactionScreen() {
             disabled={scanning}
             activeOpacity={0.85}
           >
-            <View style={styles.scanIconBubble}>
-              <IconSymbol
-                name={scanning ? 'arrow.clockwise' : 'doc.text'}
-                size={18}
-                color={theme.colors.primary}
-              />
-            </View>
+            {receiptUri ? (
+              <Image source={{ uri: receiptUri }} style={styles.scanThumbnail} />
+            ) : (
+              <View style={styles.scanIconBubble}>
+                <IconSymbol
+                  name={scanning ? 'arrow.clockwise' : 'doc.text'}
+                  size={18}
+                  color={theme.colors.primary}
+                />
+              </View>
+            )}
             <View style={{ flex: 1 }}>
               <Text style={styles.scanTitle}>
-                {scanning ? 'Analyse en cours...' : 'Scanner un ticket'}
+                {scanning
+                  ? 'Analyse en cours...'
+                  : receiptUri
+                  ? 'Ticket attaché'
+                  : 'Scanner un ticket'}
               </Text>
               <Text style={styles.scanSubtitle}>
-                Photographie ton ticket et l&apos;app remplit le formulaire
+                {receiptUri
+                  ? 'Tape pour changer la photo'
+                  : "Photographie ton ticket et l'app remplit le formulaire"}
               </Text>
             </View>
-            <IconSymbol name="chevron.right" size={14} color={theme.colors.textTertiary} />
+            {receiptUri ? (
+              <TouchableOpacity
+                onPress={(e) => {
+                  e.stopPropagation();
+                  haptic.light();
+                  setReceiptUri(null);
+                }}
+                hitSlop={8}
+              >
+                <IconSymbol name="xmark" size={14} color={theme.colors.textTertiary} />
+              </TouchableOpacity>
+            ) : (
+              <IconSymbol name="chevron.right" size={14} color={theme.colors.textTertiary} />
+            )}
           </TouchableOpacity>
         </View>
 
@@ -169,10 +227,11 @@ export default function AddTransactionScreen() {
           <TextInput
             style={styles.textInput}
             value={description}
-            onChangeText={setDescription}
+            onChangeText={handleDescriptionChange}
             placeholder="Optionnel · Ex: Courses du mois"
             placeholderTextColor={theme.colors.textMuted}
           />
+          <SuggestionsList suggestions={suggestions} onSelect={applySuggestion} />
         </View>
 
         {!isRecurring && (
@@ -330,6 +389,13 @@ function makeStyles(theme: ReturnType<typeof useTheme>['theme']) {
       borderColor: colors.border,
       justifyContent: 'center',
       alignItems: 'center',
+    },
+    scanThumbnail: {
+      width: 44,
+      height: 44,
+      borderRadius: radius.sm,
+      borderWidth: 1,
+      borderColor: colors.border,
     },
     scanTitle: {
       color: colors.text,

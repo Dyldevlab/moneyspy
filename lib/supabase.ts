@@ -27,6 +27,7 @@ export type Transaction = {
   amount: number;
   description?: string;
   transaction_date: string;
+  receipt_url?: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -54,6 +55,27 @@ export type Profile = {
   created_at: string;
   updated_at: string;
 };
+
+export type SavingsGoal = {
+  id: string;
+  user_id: string;
+  title: string;
+  icon: string;
+  color?: string;
+  target_amount: number;
+  current_amount: number;
+  target_date?: string | null;
+  is_archived: boolean;
+  created_at: string;
+  updated_at: string;
+};
+
+export type SavingsGoalInput = Omit<
+  SavingsGoal,
+  'id' | 'user_id' | 'created_at' | 'updated_at' | 'is_archived'
+> & { is_archived?: boolean };
+
+export type SavingsGoalUpdate = Partial<Omit<SavingsGoal, 'id' | 'user_id' | 'created_at' | 'updated_at'>>;
 
 // ========== Enriched Types (with relations) ==========
 

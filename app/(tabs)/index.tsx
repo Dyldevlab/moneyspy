@@ -5,12 +5,16 @@ import MyDataTable from "@/components/DataTable";
 import { DateRangeSelector } from "@/components/DateRangeSelector";
 import { EditTransactionModal } from "@/components/EditTransactionModal";
 import { EmptyState } from "@/components/EmptyState";
+import { GoalModal } from "@/components/GoalModal";
+import { GoalsCarousel } from "@/components/GoalsCarousel";
 import { InsightsCarousel } from "@/components/InsightsCarousel";
 import { HomeSkeleton } from "@/components/Skeleton";
 import { IconSymbol } from "@/components/ui/icon-symbol";
 import { useBudgetAlertNotifier } from "@/hooks/useBudgetAlertNotifier";
 import { useInsights } from "@/hooks/useInsights";
 import { useNotificationsBootstrap } from "@/hooks/useNotificationsBootstrap";
+import { useSavingsGoals } from "@/hooks/useSavingsGoals";
+import type { SavingsGoal } from "@/lib/supabase";
 import { useTheme } from "@/contexts/ThemeContext";
 import { useToast } from "@/contexts/ToastContext";
 import { useCategories } from "@/hooks/useCategories";
@@ -47,8 +51,11 @@ export default function HomeScreen() {
   const { categories, loading: catLoading, fetchCategories } = useCategories();
   const { processRecurringTransactions } = useRecurringTransactions();
   const { insights } = useInsights();
+  const { goals } = useSavingsGoals();
   useBudgetAlertNotifier(budgetAlerts);
   useNotificationsBootstrap();
+  const [goalModalVisible, setGoalModalVisible] = useState(false);
+  const [editingGoal, setEditingGoal] = useState<SavingsGoal | null>(null);
 
   const [refreshing, setRefreshing] = useState(false);
   const [selectedTransaction, setSelectedTransaction] = useState<any>(null);
@@ -220,6 +227,18 @@ export default function HomeScreen() {
 
             <InsightsCarousel insights={insights} />
 
+            <GoalsCarousel
+              goals={goals}
+              onGoalPress={(g) => {
+                setEditingGoal(g);
+                setGoalModalVisible(true);
+              }}
+              onAdd={() => {
+                setEditingGoal(null);
+                setGoalModalVisible(true);
+              }}
+            />
+
             {enrichedTransactions.length === 0 ? (
               <EmptyState
                 icon="banknote"
@@ -292,6 +311,15 @@ export default function HomeScreen() {
           onSuccess={handleTransactionUpdate}
         />
       )}
+
+      <GoalModal
+        visible={goalModalVisible}
+        onClose={() => {
+          setGoalModalVisible(false);
+          setEditingGoal(null);
+        }}
+        goal={editingGoal}
+      />
 
       {selectedCategory && (
         <CategoryDetailsModal

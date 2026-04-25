@@ -21,4 +21,6 @@ export const queryKeys = {
   transactions: (categoryId?: string) =>
     categoryId ? (['transactions', categoryId] as const) : (['transactions'] as const),
   recurringTransactions: ['recurringTransactions'] as const,
+  savingsGoals: ['savingsGoals'] as const,
+  templates: ['templates'] as const,
 };

@@ -112,6 +112,13 @@ export default function TabLayout() {
         }}
       />
       <Tabs.Screen
+        name="calendar"
+        options={{
+          title: "Calendrier",
+          tabBarIcon: ({ focused }) => <TabIcon name="calendar" focused={focused} theme={theme} />,
+        }}
+      />
+      <Tabs.Screen
         name="graphs"
         options={{
           title: "Graphiques",
