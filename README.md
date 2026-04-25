@@ -1,50 +1,149 @@
-# Welcome to your Expo app 👋
+# MoneySpy
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+Application mobile de gestion budgétaire. React Native + Expo + Supabase.
 
-## Get started
+## Features
 
-1. Install dependencies
+- Suivi des transactions avec catégorisation par type (revenus / dépenses)
+- Budgets mensuels par catégorie avec alertes visuelles à 80% et 100%
+- Transactions récurrentes (quotidien / hebdo / mensuel / annuel) avec rattrapage automatique des périodes manquées
+- Statistiques : tendance 6 mois, répartition des dépenses, comparaison budget vs réel
+- Multi-devises (8 devises) avec taux de change live (API Frankfurter, cache 24h)
+- Mode dark / light avec design system unifié
+- Export CSV et JSON des données
+- Swipe-to-delete sur les transactions
+- Toasts custom + retour haptique sur les actions importantes
+- Date picker natif iOS / Android
 
-   ```bash
-   npm install
-   ```
+## Stack technique
 
-2. Start the app
+| Couche | Tech |
+|--------|------|
+| Framework | Expo SDK 54, Expo Router (file-based) |
+| UI | React Native 0.81, React 19, react-native-reanimated 4 |
+| State / Cache | TanStack Query v5 |
+| Backend | Supabase (Postgres + Auth + RLS) |
+| Charts | react-native-gifted-charts |
+| Gestures | react-native-gesture-handler |
+| Storage local | AsyncStorage |
+| Notifs UX | expo-haptics, custom Toast provider |
+| Langage | TypeScript strict |
 
-   ```bash
-   npx expo start
-   ```
+## Architecture
 
-In the output, you'll find options to open the app in a
+```
+app/                    # Écrans (Expo Router)
+  (tabs)/               # Tabs : index, categories, graphs
+  add-transactions.tsx
+  login.tsx
+  settings.tsx
+  _layout.tsx
 
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
+components/             # Composants UI réutilisables
+  ui/icon-symbol.tsx    # SF Symbols iOS / MaterialIcons Android
 
-You can start developing by editing the files inside the **app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
+contexts/               # Providers globaux
+  AuthContext           # Session Supabase
+  ThemeContext          # Theme dark/light + design tokens
+  CurrencyContext       # Devise sélectionnée + rates live
+  ToastContext          # Notifications in-app
 
-## Get a fresh project
+hooks/                  # Hooks data branchés sur TanStack Query
+  useCategories
+  useTransactions
+  useStatistics
+  useRecurringTransactions
 
-When you're ready, run:
+lib/
+  supabase.ts           # Client + types DB
+  queryClient.ts        # Config TanStack Query
+  haptics.ts            # Helper feedback haptique
+  errors.ts             # AppError + handlers Supabase
 
-```bash
-npm run reset-project
+supabase/
+  migrations/           # Schéma DB versionné
+
+utils/
+  exportTransactions.ts # CSV / JSON via expo-file-system v53
 ```
 
-This command will move the starter code to the **app-example** directory and create a blank **app** directory where you can start developing.
+## Setup
 
-## Learn more
+### Prérequis
 
-To learn more about developing your project with Expo, look at the following resources:
+- Node 20+
+- Expo CLI : `npm install -g expo`
+- Un projet Supabase (gratuit) : https://supabase.com
 
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
+### Installation
 
-## Join the community
+```bash
+git clone <repo>
+cd MoneySpy
+npm install
+```
 
-Join our community of developers creating universal apps.
+### Configuration
 
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+Créer un fichier `.env` à la racine :
+
+```env
+EXPO_PUBLIC_SUPABASE_URL=https://xxx.supabase.co
+EXPO_PUBLIC_SUPABASE_ANON_KEY=eyJxxx...
+```
+
+### Schéma de base de données
+
+Appliquer les migrations dans l'ordre :
+
+```bash
+# Via le SQL Editor Supabase, exécuter chaque fichier de supabase/migrations/
+```
+
+Ou avec la CLI Supabase :
+
+```bash
+supabase link --project-ref <ton-projet>
+supabase db push
+```
+
+### Lancer l'app
+
+```bash
+npx expo start
+```
+
+Puis :
+- Scanner le QR code avec Expo Go (iOS / Android)
+- Ou lancer un emulateur : `npm run android` / `npm run ios`
+
+## Choix techniques notables
+
+### TanStack Query plutôt que Redux / Zustand
+
+La donnée est essentiellement serveur (Supabase). TanStack Query gère :
+- Cache automatique avec invalidation ciblée
+- Dedup des requêtes parallèles entre écrans
+- Refetch en arrière-plan quand stale
+- Optimistic updates possibles
+
+Les hooks (`useCategories`, `useTransactions`, etc.) gardent une API simple côté écrans, le cache est transparent.
+
+### Design system dans le ThemeContext
+
+`contexts/ThemeContext.tsx` expose un objet `theme` complet (`colors`, `spacing`, `radius`, `shadows`, `gradient`) dérivé du mode dark/light. Tous les composants l'utilisent via `useTheme()` — zéro valeur hardcoded en dehors de cas vraiment exceptionnels.
+
+### Récurrentes : rattrapage des périodes manquées
+
+Si l'utilisateur n'ouvre pas l'app pendant 3 mois, sa récurrente "loyer mensuel" crée bien les 3 transactions manquées en une seule passe (pas d'oubli). Lock module-scoped pour éviter les doublons en cas d'exécution concurrente. Cf [hooks/useRecurringTransactions.ts](hooks/useRecurringTransactions.ts).
+
+### Taux de change live
+
+Les rates sont fetchés depuis [api.frankfurter.app](https://api.frankfurter.app) (gratuit, sans clé) et mis en cache 24h dans AsyncStorage. Fallback aux rates pré-définis si pas de réseau.
+
+## Limitations connues
+
+- Le traitement des transactions récurrentes se déclenche au focus de l'app (côté client). À migrer vers une Edge Function Supabase + cron pour fonctionner même quand l'app est fermée.
+- Pas d'auto-import bancaire (Bridge / Linxo / Powens). Toute saisie est manuelle.
+- Pas de notifications push.
+- Pas de widget homescreen.

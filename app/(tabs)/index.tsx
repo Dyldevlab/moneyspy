@@ -1,23 +1,41 @@
-import MyDataTable from "@/components/DataTable";
 import { BudgetAlerts } from "@/components/BudgetAlerts";
 import { CategoryDetailsModal } from "@/components/CategoryDetailsModal";
+import { ChangeIndicator } from "@/components/ChangeIndicator";
+import MyDataTable from "@/components/DataTable";
 import { DateRangeSelector } from "@/components/DateRangeSelector";
 import { EditTransactionModal } from "@/components/EditTransactionModal";
+import { EmptyState } from "@/components/EmptyState";
+import { InsightsCarousel } from "@/components/InsightsCarousel";
+import { HomeSkeleton } from "@/components/Skeleton";
+import { IconSymbol } from "@/components/ui/icon-symbol";
+import { useBudgetAlertNotifier } from "@/hooks/useBudgetAlertNotifier";
+import { useInsights } from "@/hooks/useInsights";
+import { useNotificationsBootstrap } from "@/hooks/useNotificationsBootstrap";
+import { useTheme } from "@/contexts/ThemeContext";
+import { useToast } from "@/contexts/ToastContext";
 import { useCategories } from "@/hooks/useCategories";
 import { useRecurringTransactions } from "@/hooks/useRecurringTransactions";
-import { useStatistics, BudgetAlert } from "@/hooks/useStatistics";
+import { useStatistics } from "@/hooks/useStatistics";
 import { useTransactions } from "@/hooks/useTransactions";
+import { haptic } from "@/lib/haptics";
+import { BudgetAlert } from "@/lib/supabase";
 import { useFocusEffect } from "@react-navigation/native";
 import { router } from 'expo-router';
 import React, { useCallback, useMemo, useState } from "react";
-import { ActivityIndicator, RefreshControl, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { Alert, Platform, RefreshControl, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
 import { Provider as PaperProvider } from "react-native-paper";
 
 export default function HomeScreen() {
+  const { theme } = useTheme();
+  const styles = useMemo(() => makeStyles(theme), [theme]);
+  const toast = useToast();
+
   const {
     balance,
     income,
     expenses,
+    incomeChangePct,
+    expensesChangePct,
     budgetAlerts,
     loading: statsLoading,
     refresh: refreshStats,
@@ -25,33 +43,31 @@ export default function HomeScreen() {
     currentDateRange,
   } = useStatistics();
 
-  const { transactions, loading: transLoading, fetchTransactions } = useTransactions();
+  const { transactions, loading: transLoading, fetchTransactions, deleteTransaction } = useTransactions();
   const { categories, loading: catLoading, fetchCategories } = useCategories();
   const { processRecurringTransactions } = useRecurringTransactions();
+  const { insights } = useInsights();
+  useBudgetAlertNotifier(budgetAlerts);
+  useNotificationsBootstrap();
 
   const [refreshing, setRefreshing] = useState(false);
   const [selectedTransaction, setSelectedTransaction] = useState<any>(null);
   const [isEditModalVisible, setIsEditModalVisible] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState<any>(null);
   const [isCategoryModalVisible, setIsCategoryModalVisible] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
 
   const loading = statsLoading || transLoading || catLoading;
 
-  // Recharger les données quand l'écran revient au focus
+  // Au focus : on déclenche uniquement le traitement des récurrentes dues.
+  // Les requêtes elles-mêmes sont gérées par TanStack Query (cache + invalidation auto).
   useFocusEffect(
     useCallback(() => {
-      const loadData = async () => {
-        await processRecurringTransactions(); // Traiter les transactions récurrentes dues
-        fetchTransactions();
-        fetchCategories();
-        refreshStats();
-      };
-      loadData();
+      processRecurringTransactions();
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [])
   );
 
-  // Enrichir les transactions avec les informations de catégorie
   const enrichedTransactions = useMemo(() => {
     return transactions.map(t => ({
       ...t,
@@ -59,9 +75,19 @@ export default function HomeScreen() {
     }));
   }, [transactions, categories]);
 
+  const filteredTransactions = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return enrichedTransactions;
+    return enrichedTransactions.filter(t => {
+      const desc = (t.description || '').toLowerCase();
+      const cat = (t.category?.title || '').toLowerCase();
+      return desc.includes(q) || cat.includes(q);
+    });
+  }, [enrichedTransactions, searchQuery]);
+
   const onRefresh = async () => {
     setRefreshing(true);
-    await processRecurringTransactions(); // Traiter les transactions récurrentes
+    await processRecurringTransactions();
     await Promise.all([
       refreshStats(),
       fetchTransactions(),
@@ -93,6 +119,32 @@ export default function HomeScreen() {
     }
   };
 
+  const handleDeleteTransaction = (transaction: any) => {
+    haptic.warning();
+    Alert.alert(
+      'Supprimer la transaction',
+      `Voulez-vous supprimer "${transaction.description?.replace(' (Récurrent)', '') || 'cette transaction'}" ?`,
+      [
+        { text: 'Annuler', style: 'cancel' },
+        {
+          text: 'Supprimer',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await deleteTransaction(transaction.id);
+              haptic.success();
+              toast.success('Transaction supprimée');
+              await refreshStats();
+            } catch {
+              haptic.error();
+              toast.error('Impossible de supprimer');
+            }
+          },
+        },
+      ]
+    );
+  };
+
   return (
     <PaperProvider>
       <ScrollView
@@ -102,87 +154,122 @@ export default function HomeScreen() {
           <RefreshControl
             refreshing={refreshing}
             onRefresh={onRefresh}
-            tintColor="#fff"
+            tintColor={theme.colors.primary}
+            colors={[theme.colors.primary]}
+            progressBackgroundColor={theme.colors.surfaceStrong}
           />
         }
       >
         {loading && !refreshing ? (
-          <View style={styles.loadingContainer}>
-            <ActivityIndicator size="large" color="#60a5fa" />
-            <Text style={styles.loadingText}>Chargement...</Text>
-          </View>
+          <HomeSkeleton />
         ) : (
           <>
-            {/* Bouton Paramètres */}
             <TouchableOpacity
               style={styles.settingsButton}
               onPress={() => router.push('/settings')}
+              activeOpacity={0.7}
             >
-              <Text style={styles.settingsIcon}>⚙️</Text>
+              <IconSymbol name="gearshape.fill" size={20} color={theme.colors.text} />
             </TouchableOpacity>
 
-            <View style={styles.money}>
-              <View style={styles.TitleContainer}>
-                <Text style={styles.titleText}>Solde</Text>
-                <Text style={styles.amountText}>
-                  {balance.toLocaleString('fr-FR', {
-                    minimumFractionDigits: 2,
-                    maximumFractionDigits: 2
-                  })} €
-                </Text>
-              </View>
+            <View style={styles.balanceCard}>
+              <Text style={styles.balanceLabel}>Solde</Text>
+              <Text style={styles.balanceAmount}>
+                {balance.toLocaleString('fr-FR', {
+                  minimumFractionDigits: 2,
+                  maximumFractionDigits: 2
+                })} €
+              </Text>
 
               <View style={styles.row}>
-                <View style={styles.BottomContainer}>
-                  <Text style={styles.label}>Entrée d'argent</Text>
-                  <Text style={[styles.value, styles.positiveValue]}>
+                <View style={[styles.statCard, { backgroundColor: theme.colors.successSoft }]}>
+                  <View style={styles.statIconRow}>
+                    <IconSymbol name="arrow.down" size={14} color={theme.colors.success} />
+                    <Text style={[styles.statLabel, { color: theme.colors.success }]}>Entrées</Text>
+                  </View>
+                  <Text style={[styles.statValue, { color: theme.colors.success }]}>
                     +{income.toLocaleString('fr-FR', {
                       minimumFractionDigits: 2,
                       maximumFractionDigits: 2
                     })} €
                   </Text>
+                  <ChangeIndicator pct={incomeChangePct} positiveIsGood />
                 </View>
-                <View style={styles.BottomContainer}>
-                  <Text style={styles.label}>Sortie d'argent</Text>
-                  <Text style={[styles.value, styles.negativeValue]}>
+                <View style={[styles.statCard, { backgroundColor: theme.colors.dangerSoft }]}>
+                  <View style={styles.statIconRow}>
+                    <IconSymbol name="arrow.up" size={14} color={theme.colors.danger} />
+                    <Text style={[styles.statLabel, { color: theme.colors.danger }]}>Sorties</Text>
+                  </View>
+                  <Text style={[styles.statValue, { color: theme.colors.danger }]}>
                     -{expenses.toLocaleString('fr-FR', {
                       minimumFractionDigits: 2,
                       maximumFractionDigits: 2
                     })} €
                   </Text>
+                  <ChangeIndicator pct={expensesChangePct} positiveIsGood={false} />
                 </View>
               </View>
             </View>
 
-            {/* Filtrage par dates */}
             <DateRangeSelector
               selected={currentDateRange}
               onSelect={setDateRange}
             />
 
-            {/* Alertes budget */}
             <BudgetAlerts alerts={budgetAlerts} onAlertPress={handleAlertPress} />
 
+            <InsightsCarousel insights={insights} />
+
             {enrichedTransactions.length === 0 ? (
-              <View style={styles.emptyState}>
-                <Text style={styles.emptyText}>📊</Text>
-                <Text style={styles.emptyTitle}>Aucune transaction</Text>
-                <Text style={styles.emptySubtitle}>
-                  Commencez par ajouter votre première transaction
-                </Text>
-              </View>
+              <EmptyState
+                icon="banknote"
+                title="Aucune transaction"
+                description="Logge ta première dépense ou ton premier revenu pour voir ton solde évoluer."
+                actionLabel="Ajouter une transaction"
+                onAction={() => router.push('/add-transactions')}
+              />
             ) : (
               <>
                 <View style={styles.transactionsHeader}>
                   <Text style={styles.transactionsTitle}>Transactions récentes</Text>
                   <Text style={styles.transactionsCount}>
-                    {enrichedTransactions.length} transaction{enrichedTransactions.length > 1 ? 's' : ''}
+                    {filteredTransactions.length}
+                    {searchQuery ? ` sur ${enrichedTransactions.length}` : ''}
                   </Text>
                 </View>
-                <MyDataTable
-                  items={enrichedTransactions}
-                  onTransactionPress={handleTransactionPress}
-                />
+
+                <View style={styles.searchBarContainer}>
+                  <View style={styles.searchBar}>
+                    <IconSymbol name="magnifyingglass" size={16} color={theme.colors.textTertiary} />
+                    <TextInput
+                      style={styles.searchInput}
+                      value={searchQuery}
+                      onChangeText={setSearchQuery}
+                      placeholder="Rechercher (description, catégorie)"
+                      placeholderTextColor={theme.colors.textMuted}
+                      autoCorrect={false}
+                      returnKeyType="search"
+                      clearButtonMode="while-editing"
+                    />
+                    {searchQuery.length > 0 && Platform.OS !== 'ios' && (
+                      <TouchableOpacity onPress={() => setSearchQuery('')} hitSlop={8}>
+                        <IconSymbol name="xmark" size={14} color={theme.colors.textTertiary} />
+                      </TouchableOpacity>
+                    )}
+                  </View>
+                </View>
+
+                {filteredTransactions.length === 0 ? (
+                  <View style={styles.noResults}>
+                    <Text style={styles.noResultsText}>Aucun résultat pour « {searchQuery} »</Text>
+                  </View>
+                ) : (
+                  <MyDataTable
+                    items={filteredTransactions}
+                    onTransactionPress={handleTransactionPress}
+                    onDelete={handleDeleteTransaction}
+                  />
+                )}
               </>
             )}
           </>
@@ -191,9 +278,9 @@ export default function HomeScreen() {
         <TouchableOpacity
           style={styles.floatingButton}
           onPress={() => router.push("/add-transactions")}
-          activeOpacity={0.8}
+          activeOpacity={0.85}
         >
-          <Text style={styles.floatingButtonText}>+</Text>
+          <IconSymbol name="plus" size={28} color={theme.colors.textOnPrimary} weight="bold" />
         </TouchableOpacity>
       </ScrollView>
 
@@ -222,7 +309,6 @@ export default function HomeScreen() {
           }}
           onEdit={() => {
             setIsCategoryModalVisible(false);
-            // Optionnel : naviguer vers l'écran de modification de catégorie
           }}
           onDelete={() => {
             setIsCategoryModalVisible(false);
@@ -234,156 +320,176 @@ export default function HomeScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-  },
-  scrollContent: {
-    flexGrow: 1,
-    paddingBottom: 100,
-  },
-  loadingContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    paddingTop: 100,
-  },
-  loadingText: {
-    color: '#fff',
-    fontSize: 16,
-    marginTop: 12,
-  },
-  settingsButton: {
-    position: 'absolute',
-    top: 60,
-    right: 20,
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: 'rgba(255, 255, 255, 0.1)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    zIndex: 100,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.2)',
-  },
-  settingsIcon: {
-    fontSize: 20,
-  },
-  money: {
-    backgroundColor: "rgba(255, 255, 255, 0.08)",
-    borderRadius: 24,
-    margin: "10%",
-    marginTop: "20%",
-    padding: 20,
-    borderWidth: 1,
-    borderColor: "rgba(255, 255, 255, 0.18)",
-  },
-  TitleContainer: {
-    alignItems: "center",
-    justifyContent: "center",
-    paddingTop: 10,
-    paddingBottom: 20,
-  },
-  titleText: {
-    color: "#cbd5e1",
-    fontSize: 16,
-    marginBottom: 10,
-  },
-  amountText: {
-    color: "#fff",
-    fontSize: 36,
-    fontWeight: "bold",
-  },
-  floatingButton: {
-    position: 'absolute',
-    bottom: 30,
-    right: 30,
-    width: 64,
-    height: 64,
-    borderRadius: 32,
-    backgroundColor: '#60a5fa',
-    justifyContent: 'center',
-    alignItems: 'center',
-    elevation: 8,
-    shadowColor: '#60a5fa',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.4,
-    shadowRadius: 8,
-  },
-  floatingButtonText: {
-    fontSize: 32,
-    color: '#fff',
-    fontWeight: 'bold',
-    marginTop: -2,
-  },
-  row: {
-    flexDirection: "row",
-    gap: 15,
-    paddingHorizontal: 10,
-  },
-  BottomContainer: {
-    flex: 1,
-    backgroundColor: "rgba(255, 255, 255, 0.12)",
-    borderRadius: 16,
-    padding: 15,
-    justifyContent: "center",
-    alignItems: "center",
-    borderWidth: 1,
-    borderColor: "rgba(255, 255, 255, 0.18)",
-  },
-  label: {
-    color: "#cbd5e1",
-    fontSize: 12,
-    marginBottom: 8,
-  },
-  value: {
-    color: "#fff",
-    fontSize: 18,
-    fontWeight: "bold",
-  },
-  positiveValue: {
-    color: "#10b981",
-  },
-  negativeValue: {
-    color: "#ef4444",
-  },
-  transactionsHeader: {
-    paddingHorizontal: "10%",
-    paddingVertical: 10,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  transactionsTitle: {
-    color: '#fff',
-    fontSize: 18,
-    fontWeight: '600',
-  },
-  transactionsCount: {
-    color: '#cbd5e1',
-    fontSize: 14,
-  },
-  emptyState: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    paddingVertical: 60,
-  },
-  emptyText: {
-    fontSize: 64,
-    marginBottom: 16,
-  },
-  emptyTitle: {
-    color: '#fff',
-    fontSize: 20,
-    fontWeight: '600',
-    marginBottom: 8,
-  },
-  emptySubtitle: {
-    color: '#cbd5e1',
-    fontSize: 14,
-    textAlign: 'center',
-    paddingHorizontal: 40,
-  },
-});
+function makeStyles(theme: ReturnType<typeof useTheme>['theme']) {
+  const { colors, spacing, radius, shadows } = theme;
+  return StyleSheet.create({
+    container: {
+      flex: 1,
+    },
+    scrollContent: {
+      flexGrow: 1,
+      paddingBottom: 120,
+    },
+    loadingContainer: {
+      flex: 1,
+      justifyContent: 'center',
+      alignItems: 'center',
+      paddingTop: 100,
+    },
+    loadingText: {
+      color: colors.text,
+      fontSize: 16,
+      marginTop: spacing.md,
+    },
+    settingsButton: {
+      position: 'absolute',
+      top: 56,
+      right: spacing.xl,
+      width: 40,
+      height: 40,
+      borderRadius: radius.full,
+      backgroundColor: colors.surface,
+      justifyContent: 'center',
+      alignItems: 'center',
+      zIndex: 100,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    balanceCard: {
+      backgroundColor: colors.surface,
+      borderRadius: radius.lg,
+      marginHorizontal: spacing.xl,
+      marginTop: 110,
+      padding: spacing.xl,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    balanceLabel: {
+      color: colors.textTertiary,
+      fontSize: 12,
+      fontWeight: '600',
+      textAlign: 'center',
+      letterSpacing: 1.2,
+      textTransform: 'uppercase',
+    },
+    balanceAmount: {
+      color: colors.text,
+      fontSize: 40,
+      fontWeight: '800',
+      textAlign: 'center',
+      marginTop: 6,
+      marginBottom: spacing.lg,
+    },
+    row: {
+      flexDirection: "row",
+      gap: spacing.md,
+    },
+    statCard: {
+      flex: 1,
+      borderRadius: radius.md,
+      padding: spacing.md,
+    },
+    statIconRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.xs,
+      marginBottom: spacing.xs,
+    },
+    statLabel: {
+      fontSize: 11,
+      fontWeight: '600',
+      letterSpacing: 0.5,
+      textTransform: 'uppercase',
+    },
+    statValue: {
+      fontSize: 18,
+      fontWeight: '700',
+    },
+    floatingButton: {
+      position: 'absolute',
+      bottom: 110,
+      right: spacing.xxl,
+      width: 60,
+      height: 60,
+      borderRadius: radius.full,
+      backgroundColor: colors.primary,
+      justifyContent: 'center',
+      alignItems: 'center',
+      ...shadows.button,
+    },
+    transactionsHeader: {
+      paddingHorizontal: spacing.xl,
+      paddingTop: spacing.lg,
+      paddingBottom: spacing.sm,
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+    },
+    searchBarContainer: {
+      paddingHorizontal: spacing.xl,
+      paddingBottom: spacing.md,
+    },
+    searchBar: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm,
+      backgroundColor: colors.surface,
+      borderRadius: radius.sm,
+      paddingHorizontal: spacing.md,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    searchInput: {
+      flex: 1,
+      paddingVertical: 10,
+      color: colors.text,
+      fontSize: 14,
+    },
+    noResults: {
+      paddingVertical: spacing.xxxl,
+      alignItems: 'center',
+    },
+    noResultsText: {
+      color: colors.textTertiary,
+      fontSize: 13,
+    },
+    transactionsTitle: {
+      color: colors.text,
+      fontSize: 18,
+      fontWeight: '700',
+    },
+    transactionsCount: {
+      color: colors.textTertiary,
+      fontSize: 13,
+      fontWeight: '500',
+    },
+    emptyState: {
+      flex: 1,
+      justifyContent: 'center',
+      alignItems: 'center',
+      paddingVertical: 80,
+      paddingHorizontal: spacing.xxxl,
+    },
+    emptyIconCircle: {
+      width: 80,
+      height: 80,
+      borderRadius: radius.full,
+      backgroundColor: colors.primarySoft,
+      justifyContent: 'center',
+      alignItems: 'center',
+      marginBottom: spacing.xl,
+    },
+    emptyTitle: {
+      color: colors.text,
+      fontSize: 20,
+      fontWeight: '700',
+      marginBottom: spacing.sm,
+    },
+    emptySubtitle: {
+      color: colors.textSecondary,
+      fontSize: 14,
+      textAlign: 'center',
+      lineHeight: 20,
+    },
+  });
+}

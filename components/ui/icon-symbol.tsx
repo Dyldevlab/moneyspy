@@ -8,32 +8,66 @@ import { OpaqueColorValue, Platform } from 'react-native';
 type IconMapping = Record<SymbolViewProps['name'], ComponentProps<typeof MaterialIcons>['name']>;
 type IconSymbolName = keyof typeof MAPPING;
 
-/**
- * Add your SF Symbols to Material Icons mappings here.
- * - see Material Icons in the [Icons Directory](https://icons.expo.fyi).
- * - see SF Symbols in the [SF Symbols](https://developer.apple.com/sf-symbols/) app.
- */
 const MAPPING = {
-  // Navigation icons
+  // Navigation
   'house.fill': 'home',
   'tag.fill': 'label',
   'chart.bar.fill': 'bar-chart',
 
-  // Other icons
+  // Chrome UI
+  'gearshape.fill': 'settings',
+  'gear': 'settings',
+  'xmark': 'close',
+  'plus': 'add',
+  'plus.circle.fill': 'add-circle',
+  'chevron.left': 'chevron-left',
+  'chevron.right': 'chevron-right',
+  'arrow.left': 'arrow-back',
+  'trash': 'delete-outline',
+  'trash.fill': 'delete',
+  'pencil': 'edit',
+  'square.and.pencil': 'edit',
+  'magnifyingglass': 'search',
+  'ellipsis': 'more-horiz',
+  'checkmark': 'check',
+  'checkmark.circle.fill': 'check-circle',
+  'exclamationmark.triangle.fill': 'warning',
+  'info.circle': 'info-outline',
+  'info.circle.fill': 'info',
+
+  // Financial
+  'arrow.up': 'arrow-upward',
+  'arrow.down': 'arrow-downward',
+  'arrow.up.right': 'trending-up',
+  'arrow.down.right': 'trending-down',
+  'creditcard.fill': 'credit-card',
+  'eurosign.circle.fill': 'euro',
+  'banknote': 'payments',
+  'wallet.pass.fill': 'account-balance-wallet',
+
+  // Misc
   'paperplane.fill': 'send',
   'chevron.left.forwardslash.chevron.right': 'code',
-  'chevron.right': 'chevron-right',
-  'plus.circle.fill': 'add-circle',
-  'gear': 'settings',
   'person.fill': 'person',
-  'arrow.left': 'arrow-back',
+  'person.circle.fill': 'account-circle',
+  'arrow.right.square': 'logout',
+  'arrow.up.arrow.down': 'swap-vert',
+  'square.and.arrow.up': 'ios-share',
+  'doc.text': 'description',
+  'doc.on.doc': 'content-copy',
+  'arrow.clockwise': 'refresh',
+  'bell.fill': 'notifications',
+  'sun.max.fill': 'light-mode',
+  'moon.fill': 'dark-mode',
+  'lock.fill': 'lock',
+  'envelope.fill': 'mail',
+  'eye.fill': 'visibility',
+  'eye.slash.fill': 'visibility-off',
+  'calendar': 'calendar-today',
+  'clock': 'access-time',
+  'arrow.triangle.2.circlepath': 'autorenew',
 } as IconMapping;
 
-/**
- * An icon component that uses native SF Symbols on iOS, and Material Icons on Android and web.
- * This ensures a consistent look across platforms, and optimal resource usage.
- * Icon `name`s are based on SF Symbols and require manual mapping to Material Icons.
- */
 export function IconSymbol({
   name,
   size = 24,
@@ -47,7 +81,6 @@ export function IconSymbol({
   style?: any;
   weight?: SymbolWeight;
 }) {
-  // Use native SF Symbols on iOS
   if (Platform.OS === 'ios') {
     return (
       <SymbolView
@@ -60,6 +93,5 @@ export function IconSymbol({
     );
   }
 
-  // Fallback to Material Icons on Android and web
   return <MaterialIcons color={color} size={size} name={MAPPING[name]} style={style} />;
 }

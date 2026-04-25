@@ -1,4 +1,5 @@
-import React from 'react';
+import { useTheme } from '@/contexts/ThemeContext';
+import React, { useMemo } from 'react';
 import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 
 export type DateRange = '7d' | '30d' | 'month' | 'year' | 'all';
@@ -8,15 +9,18 @@ interface DateRangeSelectorProps {
   onSelect: (range: DateRange) => void;
 }
 
-const DATE_RANGES = [
-  { key: '7d' as DateRange, label: '7 jours', icon: '📅' },
-  { key: '30d' as DateRange, label: '30 jours', icon: '📆' },
-  { key: 'month' as DateRange, label: 'Ce mois', icon: '🗓️' },
-  { key: 'year' as DateRange, label: 'Cette année', icon: '📊' },
-  { key: 'all' as DateRange, label: 'Tout', icon: '∞' },
+const DATE_RANGES: { key: DateRange; label: string }[] = [
+  { key: '7d', label: '7 jours' },
+  { key: '30d', label: '30 jours' },
+  { key: 'month', label: 'Ce mois' },
+  { key: 'year', label: 'Cette année' },
+  { key: 'all', label: 'Tout' },
 ];
 
 export const DateRangeSelector: React.FC<DateRangeSelectorProps> = ({ selected, onSelect }) => {
+  const { theme } = useTheme();
+  const styles = useMemo(() => makeStyles(theme), [theme]);
+
   return (
     <View style={styles.container}>
       <ScrollView
@@ -24,66 +28,55 @@ export const DateRangeSelector: React.FC<DateRangeSelectorProps> = ({ selected, 
         showsHorizontalScrollIndicator={false}
         contentContainerStyle={styles.scrollContent}
       >
-        {DATE_RANGES.map((range) => (
-          <TouchableOpacity
-            key={range.key}
-            style={[
-              styles.rangeButton,
-              selected === range.key && styles.rangeButtonSelected,
-            ]}
-            onPress={() => onSelect(range.key)}
-            activeOpacity={0.7}
-          >
-            <Text style={styles.rangeIcon}>{range.icon}</Text>
-            <Text
-              style={[
-                styles.rangeLabel,
-                selected === range.key && styles.rangeLabelSelected,
-              ]}
+        {DATE_RANGES.map((range) => {
+          const isSelected = selected === range.key;
+          return (
+            <TouchableOpacity
+              key={range.key}
+              style={[styles.rangeButton, isSelected && styles.rangeButtonSelected]}
+              onPress={() => onSelect(range.key)}
+              activeOpacity={0.7}
             >
-              {range.label}
-            </Text>
-          </TouchableOpacity>
-        ))}
+              <Text style={[styles.rangeLabel, isSelected && styles.rangeLabelSelected]}>
+                {range.label}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
       </ScrollView>
     </View>
   );
 };
 
-const styles = StyleSheet.create({
-  container: {
-    marginBottom: 16,
-  },
-  scrollContent: {
-    paddingHorizontal: 20,
-    gap: 10,
-  },
-  rangeButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
-    borderRadius: 16,
-    paddingVertical: 10,
-    paddingHorizontal: 16,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.12)',
-    gap: 8,
-  },
-  rangeButtonSelected: {
-    backgroundColor: 'rgba(96, 165, 250, 0.3)',
-    borderColor: '#60a5fa',
-    borderWidth: 2,
-  },
-  rangeIcon: {
-    fontSize: 16,
-  },
-  rangeLabel: {
-    color: '#cbd5e1',
-    fontSize: 14,
-    fontWeight: '500',
-  },
-  rangeLabelSelected: {
-    color: '#ffffff',
-    fontWeight: '600',
-  },
-});
+function makeStyles(theme: ReturnType<typeof useTheme>['theme']) {
+  const { colors, spacing, radius } = theme;
+  return StyleSheet.create({
+    container: {
+      marginVertical: spacing.lg,
+    },
+    scrollContent: {
+      paddingHorizontal: spacing.xl,
+      gap: spacing.sm,
+    },
+    rangeButton: {
+      backgroundColor: colors.surface,
+      borderRadius: radius.full,
+      paddingVertical: 8,
+      paddingHorizontal: spacing.lg,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    rangeButtonSelected: {
+      backgroundColor: colors.primary,
+      borderColor: colors.primary,
+    },
+    rangeLabel: {
+      color: colors.textSecondary,
+      fontSize: 13,
+      fontWeight: '600',
+    },
+    rangeLabelSelected: {
+      color: colors.textOnPrimary,
+    },
+  });
+}

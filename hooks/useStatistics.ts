@@ -1,18 +1,24 @@
+import { queryKeys } from '@/lib/queryClient';
 import {
-  supabase,
-  Transaction,
+  BudgetAlert,
   Category,
+  CategorySpending,
   DateRange,
   MonthlyData,
-  CategorySpending,
-  BudgetAlert
+  supabase,
+  Transaction,
 } from '@/lib/supabase';
-import { useEffect, useMemo, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMemo, useState } from 'react';
 
 interface Statistics {
   balance: number;
   income: number;
   expenses: number;
+  /** Variation des dépenses vs mois précédent, en pourcentage. Null si aucune donnée le mois dernier. */
+  expensesChangePct: number | null;
+  /** Variation des revenus vs mois précédent. */
+  incomeChangePct: number | null;
   monthlyTrend: MonthlyData[];
   categorySpending: CategorySpending[];
   budgetAlerts: BudgetAlert[];
@@ -23,10 +29,8 @@ interface Statistics {
   currentDateRange: DateRange;
 }
 
-// Fonction helper pour filtrer par date
 function getDateRangeFilter(range: DateRange): Date | null {
   const now = new Date();
-
   switch (range) {
     case '7d':
       return new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
@@ -43,142 +47,148 @@ function getDateRangeFilter(range: DateRange): Date | null {
   }
 }
 
+async function fetchTransactionsFromDB(): Promise<Transaction[]> {
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) throw new Error('Non authentifié');
+  const { data, error } = await supabase
+    .from('transactions')
+    .select('*')
+    .eq('user_id', user.id)
+    .order('transaction_date', { ascending: false });
+  if (error) throw error;
+  return data || [];
+}
+
+async function fetchCategoriesFromDB(): Promise<Category[]> {
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) throw new Error('Non authentifié');
+  const { data, error } = await supabase
+    .from('categories')
+    .select('*')
+    .eq('user_id', user.id);
+  if (error) throw error;
+  return data || [];
+}
+
 export function useStatistics(): Statistics {
-  const [transactions, setTransactions] = useState<Transaction[]>([]);
-  const [categories, setCategories] = useState<Category[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const queryClient = useQueryClient();
   const [dateRange, setDateRange] = useState<DateRange>('month');
 
-  const fetchData = async () => {
-    try {
-      setLoading(true);
-      const { data: { user } } = await supabase.auth.getUser();
+  const transactionsQuery = useQuery({
+    queryKey: queryKeys.transactions(),
+    queryFn: fetchTransactionsFromDB,
+  });
 
-      if (!user) throw new Error('Non authentifié');
+  const categoriesQuery = useQuery({
+    queryKey: ['categories', 'raw'],
+    queryFn: fetchCategoriesFromDB,
+  });
 
-      // Récupérer toutes les transactions
-      const { data: transactionsData, error: transError } = await supabase
-        .from('transactions')
-        .select('*')
-        .eq('user_id', user.id)
-        .order('transaction_date', { ascending: false });
+  const transactions = transactionsQuery.data ?? [];
+  const categories = categoriesQuery.data ?? [];
+  const loading = transactionsQuery.isLoading || categoriesQuery.isLoading;
+  const error = transactionsQuery.error
+    ? (transactionsQuery.error as Error).message
+    : categoriesQuery.error
+    ? (categoriesQuery.error as Error).message
+    : null;
 
-      if (transError) throw transError;
-
-      // Récupérer toutes les catégories
-      const { data: categoriesData, error: catError } = await supabase
-        .from('categories')
-        .select('*')
-        .eq('user_id', user.id);
-
-      if (catError) throw catError;
-
-      setTransactions(transactionsData || []);
-      setCategories(categoriesData || []);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erreur inconnue');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    fetchData();
-  }, []);
-
-  // Filtrer les transactions selon la plage de dates
   const filteredTransactions = useMemo(() => {
     const startDate = getDateRangeFilter(dateRange);
-
     if (!startDate) return transactions;
-
-    return transactions.filter(t => {
-      const tDate = new Date(t.transaction_date);
-      return tDate >= startDate;
-    });
+    return transactions.filter(t => new Date(t.transaction_date) >= startDate);
   }, [transactions, dateRange]);
 
-  // Calcul du solde total
-  const balance = useMemo(() => {
-    return filteredTransactions.reduce((sum, t) => sum + (t.amount || 0), 0);
-  }, [filteredTransactions]);
+  const balance = useMemo(
+    () => filteredTransactions.reduce((sum, t) => sum + (t.amount || 0), 0),
+    [filteredTransactions]
+  );
 
-  // Calcul du total des revenus (montants positifs)
-  const income = useMemo(() => {
-    return filteredTransactions
-      .filter(t => t.amount > 0)
-      .reduce((sum, t) => sum + t.amount, 0);
-  }, [filteredTransactions]);
+  const income = useMemo(
+    () =>
+      filteredTransactions.filter(t => t.amount > 0).reduce((sum, t) => sum + t.amount, 0),
+    [filteredTransactions]
+  );
 
-  // Calcul du total des dépenses (valeur absolue des montants négatifs)
-  const expenses = useMemo(() => {
-    return Math.abs(
-      filteredTransactions
-        .filter(t => t.amount < 0)
-        .reduce((sum, t) => sum + t.amount, 0)
-    );
-  }, [filteredTransactions]);
+  const expenses = useMemo(
+    () =>
+      Math.abs(
+        filteredTransactions.filter(t => t.amount < 0).reduce((sum, t) => sum + t.amount, 0)
+      ),
+    [filteredTransactions]
+  );
 
-  // Tendance mensuelle (6 derniers mois)
+  // ─── Comparaison mois courant vs mois précédent ───
+  const { incomeChangePct, expensesChangePct } = useMemo(() => {
+    const now = new Date();
+    const currentMonthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+    const prevMonthStart = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+    const prevMonthEnd = currentMonthStart;
+
+    let currentIncome = 0;
+    let currentExpenses = 0;
+    let prevIncome = 0;
+    let prevExpenses = 0;
+
+    for (const t of transactions) {
+      const d = new Date(t.transaction_date);
+      if (d >= currentMonthStart && d <= now) {
+        if (t.amount > 0) currentIncome += t.amount;
+        else currentExpenses += Math.abs(t.amount);
+      } else if (d >= prevMonthStart && d < prevMonthEnd) {
+        if (t.amount > 0) prevIncome += t.amount;
+        else prevExpenses += Math.abs(t.amount);
+      }
+    }
+
+    const computePct = (current: number, prev: number): number | null => {
+      if (prev === 0) return null;
+      return ((current - prev) / prev) * 100;
+    };
+
+    return {
+      incomeChangePct: computePct(currentIncome, prevIncome),
+      expensesChangePct: computePct(currentExpenses, prevExpenses),
+    };
+  }, [transactions]);
+
   const monthlyTrend = useMemo(() => {
     const now = new Date();
     const months: MonthlyData[] = [];
-
-    // Générer les 6 derniers mois
     for (let i = 5; i >= 0; i--) {
       const date = new Date(now.getFullYear(), now.getMonth() - i, 1);
       const monthStr = date.toLocaleDateString('fr-FR', { month: 'short', year: 'numeric' });
-
-      // Filtrer les transactions de ce mois
       const monthTransactions = transactions.filter(t => {
         const tDate = new Date(t.transaction_date);
-        return tDate.getMonth() === date.getMonth() &&
-               tDate.getFullYear() === date.getFullYear();
+        return (
+          tDate.getMonth() === date.getMonth() && tDate.getFullYear() === date.getFullYear()
+        );
       });
-
       const monthIncome = monthTransactions
         .filter(t => t.amount > 0)
         .reduce((sum, t) => sum + t.amount, 0);
-
       const monthExpenses = Math.abs(
-        monthTransactions
-          .filter(t => t.amount < 0)
-          .reduce((sum, t) => sum + t.amount, 0)
+        monthTransactions.filter(t => t.amount < 0).reduce((sum, t) => sum + t.amount, 0)
       );
-
-      months.push({
-        month: monthStr,
-        income: monthIncome,
-        expenses: monthExpenses,
-      });
+      months.push({ month: monthStr, income: monthIncome, expenses: monthExpenses });
     }
-
     return months;
   }, [transactions]);
 
-  // Dépenses par catégorie (utilise les transactions filtrées pour les stats actuelles)
   const categorySpending = useMemo(() => {
     const spendingMap = new Map<string, number>();
-
-    // Calculer les dépenses par catégorie
     filteredTransactions
-      .filter(t => t.amount < 0) // Seulement les dépenses
+      .filter(t => t.amount < 0)
       .forEach(t => {
         const current = spendingMap.get(t.category_id) || 0;
         spendingMap.set(t.category_id, current + Math.abs(t.amount));
       });
 
-    // Créer le résultat avec les infos des catégories
     const result: CategorySpending[] = [];
-
     spendingMap.forEach((amount, categoryId) => {
       const category = categories.find(c => c.id === categoryId);
       if (category) {
-        const percentage = category.budget > 0
-          ? (amount / category.budget) * 100
-          : 0;
-
+        const percentage = category.budget > 0 ? (amount / category.budget) * 100 : 0;
         result.push({
           categoryId,
           categoryName: category.title,
@@ -190,15 +200,11 @@ export function useStatistics(): Statistics {
         });
       }
     });
-
-    // Trier par montant décroissant
     return result.sort((a, b) => b.amount - a.amount);
   }, [filteredTransactions, categories]);
 
-  // Alertes budget (catégories dépassant 80% du budget)
   const budgetAlerts = useMemo(() => {
     const alerts: BudgetAlert[] = [];
-
     categorySpending.forEach(cat => {
       if (cat.percentage >= 80) {
         alerts.push({
@@ -207,26 +213,35 @@ export function useStatistics(): Statistics {
           categoryIcon: cat.categoryIcon,
           percentage: cat.percentage,
           severity: cat.percentage >= 100 ? 'critical' : 'warning',
-          message: cat.percentage >= 100
-            ? `Budget dépassé de ${(cat.percentage - 100).toFixed(0)}% !`
-            : `${cat.percentage.toFixed(0)}% du budget utilisé`,
+          message:
+            cat.percentage >= 100
+              ? `Budget dépassé de ${(cat.percentage - 100).toFixed(0)}% !`
+              : `${cat.percentage.toFixed(0)}% du budget utilisé`,
         });
       }
     });
-
     return alerts;
   }, [categorySpending]);
+
+  const refresh = async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: queryKeys.transactions() }),
+      queryClient.invalidateQueries({ queryKey: ['categories', 'raw'] }),
+    ]);
+  };
 
   return {
     balance,
     income,
     expenses,
+    incomeChangePct,
+    expensesChangePct,
     monthlyTrend,
     categorySpending,
     budgetAlerts,
     loading,
     error,
-    refresh: fetchData,
+    refresh,
     setDateRange,
     currentDateRange: dateRange,
   };

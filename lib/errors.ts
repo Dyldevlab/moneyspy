@@ -1,6 +1,7 @@
 // lib/errors.ts
 
 import { PostgrestError } from '@supabase/supabase-js';
+import { captureError } from './sentry';
 
 /**
  * Types d'erreurs spécifiques à l'application
@@ -120,7 +121,7 @@ function isPostgrestError(error: unknown): error is PostgrestError {
 }
 
 /**
- * Log une erreur en mode développement
+ * Log une erreur. En dev : console détaillé. En prod : envoie à Sentry.
  */
 export function logError(error: AppError | Error, context?: string): void {
   if (__DEV__) {
@@ -136,6 +137,9 @@ export function logError(error: AppError | Error, context?: string): void {
     console.error('Stack:', error.stack);
     console.groupEnd();
   }
+
+  // Envoie à Sentry (no-op si DSN non configuré)
+  captureError(error, context);
 }
 
 /**

@@ -1,33 +1,58 @@
-import { LinearGradient } from "expo-linear-gradient";
 import { Redirect, Tabs } from "expo-router";
 import React from "react";
-import { ActivityIndicator, Platform } from "react-native";
+import { ActivityIndicator, Platform, StyleSheet, View } from "react-native";
 
 import { HapticTab } from "@/components/haptic-tab";
 import TabBarBackground from "@/components/TabBarBackground";
 import { IconSymbol } from "@/components/ui/icon-symbol";
-import { Colors } from "@/constants/theme";
 import { useAuth } from "@/contexts/AuthContext";
-import { useTheme } from "@/contexts/ThemeContext";
+import { Theme, useTheme } from "@/contexts/ThemeContext";
+
+type IconName = React.ComponentProps<typeof IconSymbol>['name'];
+
+function TabIcon({
+  name,
+  focused,
+  theme,
+}: {
+  name: IconName;
+  focused: boolean;
+  theme: Theme;
+}) {
+  const inactiveColor =
+    theme.mode === 'dark' ? 'rgba(255, 255, 255, 0.55)' : 'rgba(15, 23, 42, 0.55)';
+
+  return (
+    <View style={[tabIconStyles.wrapper, focused && { backgroundColor: theme.colors.primary }]}>
+      <IconSymbol
+        name={name}
+        size={focused ? 22 : 24}
+        color={focused ? theme.colors.textOnPrimary : inactiveColor}
+        weight={focused ? 'semibold' : 'regular'}
+      />
+    </View>
+  );
+}
+
+const tabIconStyles = StyleSheet.create({
+  wrapper: {
+    width: 56,
+    height: 32,
+    borderRadius: 16,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+});
 
 export default function TabLayout() {
-  const { mode } = useTheme();
+  const { theme, mode } = useTheme();
   const { session, loading } = useAuth();
-
-  const gradientColors: readonly [string, string, string, string] = mode === 'dark'
-    ? ["#091420", "#0d2438", "#1a4a5c", "#2d6b7f"]
-    : ["#f0f9ff", "#e0f2fe", "#bae6fd", "#7dd3fc"];
-
-  const tintColor = mode === 'dark' ? "#60a5fa" : "#3b82f6";
 
   if (loading) {
     return (
-      <LinearGradient
-        colors={gradientColors}
-        style={{ flex: 1, justifyContent: "center", alignItems: "center" }}
-      >
-        <ActivityIndicator size="large" color={tintColor} />
-      </LinearGradient>
+      <View style={{ flex: 1, justifyContent: "center", alignItems: "center" }}>
+        <ActivityIndicator size="large" color={theme.colors.primary} />
+      </View>
     );
   }
 
@@ -35,88 +60,64 @@ export default function TabLayout() {
     return <Redirect href="/login" />;
   }
 
+  const inactiveColor = mode === 'dark' ? 'rgba(255, 255, 255, 0.55)' : 'rgba(15, 23, 42, 0.55)';
+
   return (
-    <LinearGradient colors={gradientColors} style={{ flex: 1 }}>
-      <Tabs
-        screenOptions={{
-          tabBarActiveTintColor: tintColor,
-          tabBarInactiveTintColor: mode === 'dark' ? 'rgba(255, 255, 255, 0.5)' : 'rgba(0, 0, 0, 0.5)',
-          headerShown: false,
-          tabBarButton: HapticTab,
-          tabBarBackground: TabBarBackground,
-          tabBarStyle: Platform.select({
-            ios: {
-              position: "absolute",
-              height: 85,
-              paddingBottom: 25,
-              paddingTop: 8,
-              borderTopWidth: 0,
-              elevation: 0,
-            },
-            default: {
-              height: 100,
-              paddingBottom: 35,
-              paddingTop: 10,
-              borderTopWidth: 0,
-              elevation: 0,
-            },
-          }),
-          tabBarLabelStyle: {
-            fontSize: 11,
-            fontWeight: '600',
-            marginTop: 4,
+    <Tabs
+      screenOptions={{
+        tabBarActiveTintColor: theme.colors.text,
+        tabBarInactiveTintColor: inactiveColor,
+        headerShown: false,
+        tabBarButton: HapticTab,
+        tabBarBackground: TabBarBackground,
+        tabBarStyle: Platform.select({
+          ios: {
+            position: "absolute",
+            height: 85,
+            paddingBottom: 25,
+            paddingTop: 10,
+            borderTopWidth: 0,
+            elevation: 0,
           },
-          tabBarIconStyle: {
-            marginTop: 4,
+          default: {
+            height: 90,
+            paddingBottom: 22,
+            paddingTop: 10,
+            borderTopWidth: 0,
+            elevation: 0,
           },
-          sceneStyle: {
-            backgroundColor: "transparent",
-          },
+        }),
+        tabBarLabelStyle: {
+          fontSize: 11,
+          fontWeight: '600',
+          marginTop: 4,
+        },
+        sceneStyle: {
+          backgroundColor: "transparent",
+        },
+      }}
+    >
+      <Tabs.Screen
+        name="index"
+        options={{
+          title: "Accueil",
+          tabBarIcon: ({ focused }) => <TabIcon name="house.fill" focused={focused} theme={theme} />,
         }}
-      >
-        <Tabs.Screen
-          name="index"
-          options={{
-            title: "Accueil",
-            tabBarIcon: ({ color, focused }) => (
-              <IconSymbol
-                size={focused ? 26 : 24}
-                name="house.fill"
-                color={color}
-                weight={focused ? 'semibold' : 'regular'}
-              />
-            ),
-          }}
-        />
-        <Tabs.Screen
-          name="categories"
-          options={{
-            title: "Catégories",
-            tabBarIcon: ({ color, focused }) => (
-              <IconSymbol
-                size={focused ? 26 : 24}
-                name="tag.fill"
-                color={color}
-                weight={focused ? 'semibold' : 'regular'}
-              />
-            ),
-          }}
-        />
-        <Tabs.Screen
-          name="graphs"
-          options={{
-            title: "Graphiques",
-            tabBarIcon: ({ color, focused }) => (
-              <IconSymbol
-                size={focused ? 26 : 24}
-                name="chart.bar.fill"
-                color={color}
-                weight={focused ? 'semibold' : 'regular'}
-              />
-            ),
-          }}
-        />
-      </Tabs>
-    </LinearGradient>
+      />
+      <Tabs.Screen
+        name="categories"
+        options={{
+          title: "Catégories",
+          tabBarIcon: ({ focused }) => <TabIcon name="tag.fill" focused={focused} theme={theme} />,
+        }}
+      />
+      <Tabs.Screen
+        name="graphs"
+        options={{
+          title: "Graphiques",
+          tabBarIcon: ({ focused }) => <TabIcon name="chart.bar.fill" focused={focused} theme={theme} />,
+        }}
+      />
+    </Tabs>
   );
 }

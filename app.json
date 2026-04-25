@@ -44,6 +44,20 @@
             "backgroundColor": "#000000"
           }
         }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "cameraPermission": "MoneySpy a besoin de la caméra pour scanner tes tickets de caisse.",
+          "photosPermission": "MoneySpy a besoin d'accéder à tes photos pour analyser tes tickets."
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "color": "#3b82f6",
+          "defaultChannel": "default"
+        }
       ]
     ],
     "experiments": {

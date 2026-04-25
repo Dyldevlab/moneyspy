@@ -1,96 +1,101 @@
+import { queryKeys } from '@/lib/queryClient';
 import {
-  supabase,
+  RecurringFrequency,
   RecurringTransaction,
   RecurringTransactionInput,
   RecurringTransactionUpdate,
-  RecurringFrequency
+  supabase,
 } from '@/lib/supabase';
-import { useState, useEffect } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+
+// Lock partagé entre toutes les instances du hook pour éviter les doublons
+// quand plusieurs écrans déclenchent processRecurringTransactions en parallèle
+let processingLock = false;
+
+async function fetchRecurringFromDB(): Promise<RecurringTransaction[]> {
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) throw new Error('Non authentifié');
+  const { data, error } = await supabase
+    .from('recurring_transactions')
+    .select('*')
+    .eq('user_id', user.id)
+    .order('created_at', { ascending: false });
+  if (error) throw error;
+  return data || [];
+}
+
+function calculateNextDate(currentDate: Date, frequency: RecurringFrequency): Date {
+  const next = new Date(currentDate);
+  switch (frequency) {
+    case 'daily':
+      next.setDate(next.getDate() + 1);
+      break;
+    case 'weekly':
+      next.setDate(next.getDate() + 7);
+      break;
+    case 'monthly':
+      next.setMonth(next.getMonth() + 1);
+      break;
+    case 'yearly':
+      next.setFullYear(next.getFullYear() + 1);
+      break;
+  }
+  return next;
+}
 
 export function useRecurringTransactions() {
-  const [recurringTransactions, setRecurringTransactions] = useState<RecurringTransaction[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const queryClient = useQueryClient();
 
-  useEffect(() => {
-    fetchRecurringTransactions();
-  }, []);
+  const { data, isLoading, error, refetch } = useQuery({
+    queryKey: queryKeys.recurringTransactions,
+    queryFn: fetchRecurringFromDB,
+  });
 
-  const fetchRecurringTransactions = async () => {
-    try {
-      setLoading(true);
-      const { data: { user } } = await supabase.auth.getUser();
-
-      if (!user) throw new Error('Non authentifié');
-
-      const { data, error } = await supabase
-        .from('recurring_transactions')
-        .select('*')
-        .eq('user_id', user.id)
-        .order('created_at', { ascending: false });
-
-      if (error) throw error;
-      setRecurringTransactions(data || []);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erreur inconnue');
-    } finally {
-      setLoading(false);
-    }
+  const invalidate = () => {
+    queryClient.invalidateQueries({ queryKey: queryKeys.recurringTransactions });
+    queryClient.invalidateQueries({ queryKey: queryKeys.transactions() });
+    queryClient.invalidateQueries({ queryKey: queryKeys.categories });
   };
 
-  const addRecurringTransaction = async (transaction: RecurringTransactionInput) => {
-    try {
+  const addMutation = useMutation({
+    mutationFn: async (transaction: RecurringTransactionInput) => {
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) throw new Error('Non authentifié');
-
       const { data, error } = await supabase
         .from('recurring_transactions')
         .insert([{ ...transaction, user_id: user.id }])
         .select()
         .single();
-
       if (error) throw error;
-      await fetchRecurringTransactions();
       return data;
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erreur inconnue');
-      throw err;
-    }
-  };
+    },
+    onSuccess: invalidate,
+  });
 
-  const updateRecurringTransaction = async (id: string, updates: RecurringTransactionUpdate) => {
-    try {
+  const updateMutation = useMutation({
+    mutationFn: async ({ id, updates }: { id: string; updates: RecurringTransactionUpdate }) => {
       const { error } = await supabase
         .from('recurring_transactions')
         .update(updates)
         .eq('id', id);
-
       if (error) throw error;
-      await fetchRecurringTransactions();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erreur inconnue');
-      throw err;
-    }
-  };
+    },
+    onSuccess: invalidate,
+  });
 
-  const deleteRecurringTransaction = async (id: string) => {
-    try {
-      const { error } = await supabase
-        .from('recurring_transactions')
-        .delete()
-        .eq('id', id);
-
+  const deleteMutation = useMutation({
+    mutationFn: async (id: string) => {
+      const { error } = await supabase.from('recurring_transactions').delete().eq('id', id);
       if (error) throw error;
-      await fetchRecurringTransactions();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erreur inconnue');
-      throw err;
-    }
-  };
+    },
+    onSuccess: invalidate,
+  });
 
   const processRecurringTransactions = async () => {
+    if (processingLock) return;
+    processingLock = true;
+
     try {
-      // Récupérer les données fraîches depuis Supabase
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) return;
 
@@ -107,57 +112,53 @@ export function useRecurringTransactions() {
         rt => new Date(rt.next_date) <= now
       );
 
+      let didChange = false;
+
       for (const rt of dueTransactions) {
-        // Créer la transaction
-        await supabase.from('transactions').insert([{
-          user_id: user.id,
-          category_id: rt.category_id,
-          amount: rt.amount,
-          description: rt.description + ' (Récurrent)',
-          transaction_date: new Date().toISOString(),
-        }]);
+        // Rattraper toutes les périodes manquées
+        let nextDate = new Date(rt.next_date);
+        const insertions: Array<Record<string, unknown>> = [];
 
-        // Calculer la prochaine date
-        const nextDate = calculateNextDate(new Date(rt.next_date), rt.frequency);
+        while (nextDate <= now) {
+          insertions.push({
+            user_id: user.id,
+            category_id: rt.category_id,
+            amount: rt.amount,
+            description: rt.description + ' (Récurrent)',
+            transaction_date: nextDate.toISOString(),
+          });
+          nextDate = calculateNextDate(nextDate, rt.frequency);
+        }
 
-        await updateRecurringTransaction(rt.id!, {
-          next_date: nextDate.toISOString(),
-        });
+        if (insertions.length > 0) {
+          await supabase.from('transactions').insert(insertions);
+          await supabase
+            .from('recurring_transactions')
+            .update({ next_date: nextDate.toISOString() })
+            .eq('id', rt.id!);
+          didChange = true;
+        }
+      }
+
+      if (didChange) {
+        invalidate();
       }
     } catch (err) {
       console.error('Erreur lors du traitement des transactions récurrentes:', err);
+    } finally {
+      processingLock = false;
     }
   };
 
   return {
-    recurringTransactions,
-    loading,
-    error,
-    fetchRecurringTransactions,
-    addRecurringTransaction,
-    updateRecurringTransaction,
-    deleteRecurringTransaction,
+    recurringTransactions: data ?? [],
+    loading: isLoading,
+    error: error ? (error as Error).message : null,
+    fetchRecurringTransactions: refetch,
+    addRecurringTransaction: (t: RecurringTransactionInput) => addMutation.mutateAsync(t),
+    updateRecurringTransaction: (id: string, updates: RecurringTransactionUpdate) =>
+      updateMutation.mutateAsync({ id, updates }),
+    deleteRecurringTransaction: (id: string) => deleteMutation.mutateAsync(id),
     processRecurringTransactions,
   };
-}
-
-function calculateNextDate(currentDate: Date, frequency: RecurringFrequency): Date {
-  const next = new Date(currentDate);
-
-  switch (frequency) {
-    case 'daily':
-      next.setDate(next.getDate() + 1);
-      break;
-    case 'weekly':
-      next.setDate(next.getDate() + 7);
-      break;
-    case 'monthly':
-      next.setMonth(next.getMonth() + 1);
-      break;
-    case 'yearly':
-      next.setFullYear(next.getFullYear() + 1);
-      break;
-  }
-
-  return next;
 }

@@ -1,10 +1,17 @@
-// app/add-transaction.tsx
+import { AmountInput } from '@/components/AmountInput';
+import { CategorySelector } from '@/components/CategorySelector';
+import { DatePickerField } from '@/components/DatePickerField';
+import { FrequencySelector } from '@/components/FrequencySelector';
+import { IconSymbol } from '@/components/ui/icon-symbol';
+import { useTheme } from '@/contexts/ThemeContext';
+import { useToast } from '@/contexts/ToastContext';
 import { useCategories } from '@/hooks/useCategories';
-import { RecurringFrequency } from '@/hooks/useRecurringTransactions';
-import { supabase } from '@/lib/supabase';
-import { LinearGradient } from "expo-linear-gradient";
+import { useCreateTransaction } from '@/hooks/useCreateTransaction';
+import { useReceiptScanner } from '@/hooks/useReceiptScanner';
+import { haptic } from '@/lib/haptics';
+import { RecurringFrequency } from '@/lib/supabase';
 import { router } from 'expo-router';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   Alert,
   KeyboardAvoidingView,
@@ -18,532 +25,409 @@ import {
   View,
 } from 'react-native';
 
-const FREQUENCIES = [
-  { key: 'daily' as RecurringFrequency, label: 'Quotidien', icon: '📅' },
-  { key: 'weekly' as RecurringFrequency, label: 'Hebdomadaire', icon: '📆' },
-  { key: 'monthly' as RecurringFrequency, label: 'Mensuel', icon: '🗓️' },
-  { key: 'yearly' as RecurringFrequency, label: 'Annuel', icon: '📊' },
+const QUICK_DATES = [
+  { label: "Aujourd'hui", offset: 0 },
+  { label: 'Hier', offset: -1 },
+  { label: '-7 jours', offset: -7 },
+  { label: '-1 mois', offset: -30 },
 ];
 
 export default function AddTransactionScreen() {
+  const { theme } = useTheme();
+  const styles = useMemo(() => makeStyles(theme), [theme]);
+  const toast = useToast();
+
   const { categories } = useCategories();
+  const { createTransaction, createRecurring, isCreating } = useCreateTransaction();
+  const { scan, scanning } = useReceiptScanner();
   const [amount, setAmount] = useState('');
   const [description, setDescription] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
   const [transactionDate, setTransactionDate] = useState<Date>(new Date());
-
-  // Nouveaux états pour les transactions récurrentes
   const [isRecurring, setIsRecurring] = useState(false);
   const [frequency, setFrequency] = useState<RecurringFrequency>('monthly');
 
+  const handleScan = () => {
+    haptic.light();
+    Alert.alert('Scanner un ticket', 'Choisis une source', [
+      {
+        text: 'Prendre une photo',
+        onPress: async () => {
+          const result = await scan('camera');
+          if (result) applyScanResult(result.data);
+        },
+      },
+      {
+        text: 'Choisir dans la galerie',
+        onPress: async () => {
+          const result = await scan('library');
+          if (result) applyScanResult(result.data);
+        },
+      },
+      { text: 'Annuler', style: 'cancel' },
+    ]);
+  };
+
+  const applyScanResult = (data: { amount: number | null; date: Date | null; merchant: string | null }) => {
+    if (data.amount !== null) setAmount(data.amount.toFixed(2));
+    if (data.date !== null) setTransactionDate(data.date);
+    if (data.merchant && !description) setDescription(data.merchant);
+  };
+
   const handleSubmit = async () => {
-    // Validation
-    if (!amount || parseFloat(amount) <= 0) {
-      Alert.alert('Erreur', 'Veuillez entrer un montant valide');
+    const parsedAmount = parseFloat(amount);
+    if (!amount || isNaN(parsedAmount) || parsedAmount <= 0) {
+      haptic.warning();
+      toast.warning('Veuillez entrer un montant valide');
       return;
     }
 
     if (!selectedCategory) {
-      Alert.alert('Erreur', 'Veuillez sélectionner une catégorie');
+      haptic.warning();
+      toast.warning('Veuillez sélectionner une catégorie');
       return;
     }
 
-    setLoading(true);
+    const category = categories.find(c => c.id === selectedCategory);
+    if (!category) {
+      haptic.error();
+      toast.error('Catégorie introuvable');
+      return;
+    }
 
     try {
-      const { data: { user }, error: userError } = await supabase.auth.getUser();
-
-      if (userError) throw userError;
-      if (!user) throw new Error('Non authentifié');
-
-      // Récupérer le type de la catégorie
-      const category = categories.find(c => c.id === selectedCategory);
-
-      if (!category) throw new Error('Catégorie introuvable');
-
-      const finalAmount = category.type === 'expense'
-        ? -Math.abs(parseFloat(amount))
-        : Math.abs(parseFloat(amount));
-
       if (isRecurring) {
-        // Créer une transaction récurrente
-        const recurringData = {
-          user_id: user.id,
-          category_id: selectedCategory,
-          amount: finalAmount,
-          description: description || `Transaction ${category.title}`,
-          frequency,
-          start_date: new Date().toISOString(),
-          next_date: new Date().toISOString(),
-          is_active: true,
-        };
-
-        const { error } = await supabase
-          .from('recurring_transactions')
-          .insert(recurringData)
-          .select();
-
-        if (error) throw error;
-
-        Alert.alert('✅ Succès', 'Transaction récurrente créée !', [
-          {
-            text: 'OK',
-            onPress: () => router.back()
-          }
-        ]);
+        await createRecurring({ category, amount: parsedAmount, description, frequency });
+        haptic.success();
+        toast.success('Transaction récurrente créée');
       } else {
-        // Créer une transaction simple
-        const transactionData = {
-          user_id: user.id,
-          category_id: selectedCategory,
-          amount: finalAmount,
-          description: description || `Transaction ${category.title}`,
-          transaction_date: transactionDate.toISOString(),
-        };
-
-        const { error } = await supabase
-          .from('transactions')
-          .insert(transactionData)
-          .select();
-
-        if (error) throw error;
-
-        Alert.alert('✅ Succès', 'Transaction ajoutée !', [
-          {
-            text: 'OK',
-            onPress: () => router.back()
-          }
-        ]);
+        await createTransaction({ category, amount: parsedAmount, description, transactionDate });
+        haptic.success();
+        toast.success('Transaction ajoutée');
       }
-
-      // Reset
-      setAmount('');
-      setDescription('');
-      setSelectedCategory(null);
-      setTransactionDate(new Date());
-      setIsRecurring(false);
-      setFrequency('monthly');
-
+      router.back();
     } catch (error: any) {
-      Alert.alert('❌ Erreur', error.message || 'Erreur inconnue');
-    } finally {
-      setLoading(false);
+      haptic.error();
+      toast.error(error.message || 'Erreur inconnue');
     }
   };
 
-  // Séparer revenus et dépenses
   const incomeCategories = categories.filter(c => c.type === 'income');
   const expenseCategories = categories.filter(c => c.type === 'expense');
 
   return (
-    <LinearGradient
-      colors={["#0a0f1c", "#0d1b2a", "#1b263b", "#2d4059"]}
-      style={{ flex: 1 }}
+    <KeyboardAvoidingView
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      style={styles.container}
     >
-      <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        style={styles.container}
-      >
-        <ScrollView style={styles.scrollView}>
-          {/* Header */}
-          <View style={styles.header}>
-            <TouchableOpacity
-              onPress={() => router.back()}
-              style={styles.headerButton}
-            >
-              <Text style={styles.cancelButton}>✕</Text>
-            </TouchableOpacity>
-            <Text style={styles.title}>Nouvelle transaction</Text>
-            <View style={{ width: 40 }} />
-          </View>
+      <ScrollView style={styles.scrollView} contentContainerStyle={styles.scrollContent}>
+        <View style={styles.header}>
+          <TouchableOpacity
+            onPress={() => router.back()}
+            style={styles.closeButton}
+            activeOpacity={0.7}
+          >
+            <IconSymbol name="xmark" size={18} color={theme.colors.text} />
+          </TouchableOpacity>
+          <Text style={styles.title}>Nouvelle transaction</Text>
+          <View style={styles.headerSpacer} />
+        </View>
 
-          {/* Montant */}
-          <View style={styles.section}>
-            <Text style={styles.label}>Montant (€)</Text>
-            <TextInput
-              style={styles.amountInput}
-              value={amount}
-              onChangeText={setAmount}
-              keyboardType="decimal-pad"
-              placeholder="0.00"
-              placeholderTextColor="rgba(255, 255, 255, 0.3)"
-            />
-          </View>
-
-          {/* Description */}
-          <View style={styles.section}>
-            <Text style={styles.label}>Description (optionnel)</Text>
-            <TextInput
-              style={styles.textInput}
-              value={description}
-              onChangeText={setDescription}
-              placeholder="Ex: Courses du mois"
-              placeholderTextColor="rgba(255, 255, 255, 0.3)"
-            />
-          </View>
-
-          {/* Date de transaction (pour transactions normales uniquement) */}
-          {!isRecurring && (
-            <View style={styles.section}>
-              <Text style={styles.label}>📅 Date de la transaction</Text>
-              <View style={styles.dateDisplay}>
-                <Text style={styles.dateText}>
-                  {transactionDate.toLocaleDateString('fr-FR', {
-                    weekday: 'long',
-                    day: 'numeric',
-                    month: 'long',
-                    year: 'numeric',
-                  })}
-                </Text>
-              </View>
-              <View style={styles.dateButtons}>
-                <TouchableOpacity
-                  style={styles.dateButton}
-                  onPress={() => setTransactionDate(new Date())}
-                >
-                  <Text style={styles.dateButtonText}>Aujourd'hui</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={styles.dateButton}
-                  onPress={() => {
-                    const yesterday = new Date();
-                    yesterday.setDate(yesterday.getDate() - 1);
-                    setTransactionDate(yesterday);
-                  }}
-                >
-                  <Text style={styles.dateButtonText}>Hier</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={styles.dateButton}
-                  onPress={() => {
-                    const lastWeek = new Date();
-                    lastWeek.setDate(lastWeek.getDate() - 7);
-                    setTransactionDate(lastWeek);
-                  }}
-                >
-                  <Text style={styles.dateButtonText}>-7 jours</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={styles.dateButton}
-                  onPress={() => {
-                    const lastMonth = new Date();
-                    lastMonth.setMonth(lastMonth.getMonth() - 1);
-                    setTransactionDate(lastMonth);
-                  }}
-                >
-                  <Text style={styles.dateButtonText}>-1 mois</Text>
-                </TouchableOpacity>
-              </View>
-            </View>
-          )}
-
-          {/* Toggle Transaction Récurrente */}
-          <View style={styles.section}>
-            <View style={styles.recurringToggle}>
-              <View style={styles.recurringInfo}>
-                <Text style={styles.recurringLabel}>🔄 Transaction récurrente</Text>
-                <Text style={styles.recurringDescription}>
-                  {isRecurring ? 'Créera automatiquement cette transaction' : 'Activer pour répéter automatiquement'}
-                </Text>
-              </View>
-              <Switch
-                value={isRecurring}
-                onValueChange={setIsRecurring}
-                trackColor={{ false: '#3e3e3e', true: '#60a5fa' }}
-                thumbColor={isRecurring ? '#fff' : '#f4f3f4'}
+        <View style={styles.section}>
+          <TouchableOpacity
+            style={[styles.scanButton, scanning && styles.scanButtonDisabled]}
+            onPress={handleScan}
+            disabled={scanning}
+            activeOpacity={0.85}
+          >
+            <View style={styles.scanIconBubble}>
+              <IconSymbol
+                name={scanning ? 'arrow.clockwise' : 'doc.text'}
+                size={18}
+                color={theme.colors.primary}
               />
             </View>
-          </View>
-
-          {/* Options de fréquence (si récurrent activé) */}
-          {isRecurring && (
-            <View style={styles.section}>
-              <Text style={styles.label}>Fréquence</Text>
-              <View style={styles.frequencyGrid}>
-                {FREQUENCIES.map((freq) => (
-                  <TouchableOpacity
-                    key={freq.key}
-                    style={[
-                      styles.frequencyCard,
-                      frequency === freq.key && styles.frequencyCardSelected,
-                    ]}
-                    onPress={() => setFrequency(freq.key)}
-                  >
-                    <Text style={styles.frequencyIcon}>{freq.icon}</Text>
-                    <Text style={styles.frequencyLabel}>{freq.label}</Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.scanTitle}>
+                {scanning ? 'Analyse en cours...' : 'Scanner un ticket'}
+              </Text>
+              <Text style={styles.scanSubtitle}>
+                Photographie ton ticket et l&apos;app remplit le formulaire
+              </Text>
             </View>
-          )}
-
-          {/* Catégories - Revenus */}
-          {incomeCategories.length > 0 && (
-            <View style={styles.section}>
-              <Text style={styles.sectionTitle}>💰 Revenus</Text>
-              <View style={styles.categoriesGrid}>
-                {incomeCategories.map((category) => (
-                  <TouchableOpacity
-                    key={category.id}
-                    style={[
-                      styles.categoryCard,
-                      selectedCategory === category.id && styles.categoryCardSelected,
-                      { borderColor: category.color }
-                    ]}
-                    onPress={() => setSelectedCategory(category.id)}
-                  >
-                    <Text style={styles.categoryIcon}>{category.icon}</Text>
-                    <Text style={styles.categoryName}>{category.title}</Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-            </View>
-          )}
-
-          {/* Catégories - Dépenses */}
-          {expenseCategories.length > 0 && (
-            <View style={styles.section}>
-              <Text style={styles.sectionTitle}>💸 Dépenses</Text>
-              <View style={styles.categoriesGrid}>
-                {expenseCategories.map((category) => (
-                  <TouchableOpacity
-                    key={category.id}
-                    style={[
-                      styles.categoryCard,
-                      selectedCategory === category.id && styles.categoryCardSelected,
-                      { borderColor: category.color }
-                    ]}
-                    onPress={() => setSelectedCategory(category.id)}
-                  >
-                    <Text style={styles.categoryIcon}>{category.icon}</Text>
-                    <Text style={styles.categoryName}>{category.title}</Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-            </View>
-          )}
-
-          {/* Bouton de validation */}
-          <TouchableOpacity
-            style={[
-              styles.submitButton,
-              (!amount || !selectedCategory || loading) && styles.submitButtonDisabled
-            ]}
-            onPress={handleSubmit}
-            disabled={!amount || !selectedCategory || loading}
-          >
-            <Text style={styles.submitButtonText}>
-              {loading ? 'Ajout en cours...' : isRecurring ? '🔄 Créer transaction récurrente' : '✓ Ajouter la transaction'}
-            </Text>
+            <IconSymbol name="chevron.right" size={14} color={theme.colors.textTertiary} />
           </TouchableOpacity>
-        </ScrollView>
-      </KeyboardAvoidingView>
-    </LinearGradient>
+        </View>
+
+        <View style={styles.section}>
+          <Text style={styles.label}>Montant</Text>
+          <AmountInput value={amount} onChangeText={setAmount} />
+        </View>
+
+        <View style={styles.section}>
+          <Text style={styles.label}>Description</Text>
+          <TextInput
+            style={styles.textInput}
+            value={description}
+            onChangeText={setDescription}
+            placeholder="Optionnel · Ex: Courses du mois"
+            placeholderTextColor={theme.colors.textMuted}
+          />
+        </View>
+
+        {!isRecurring && (
+          <View style={styles.section}>
+            <Text style={styles.label}>Date</Text>
+            <DatePickerField
+              value={transactionDate}
+              onChange={setTransactionDate}
+              maximumDate={new Date()}
+            />
+            <View style={styles.dateButtons}>
+              {QUICK_DATES.map(qd => (
+                <TouchableOpacity
+                  key={qd.label}
+                  style={styles.dateButton}
+                  onPress={() => {
+                    haptic.selection();
+                    const d = new Date();
+                    d.setDate(d.getDate() + qd.offset);
+                    setTransactionDate(d);
+                  }}
+                  activeOpacity={0.7}
+                >
+                  <Text style={styles.dateButtonText}>{qd.label}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+          </View>
+        )}
+
+        <View style={styles.section}>
+          <View style={styles.recurringToggle}>
+            <View style={styles.recurringInfo}>
+              <View style={styles.recurringTitleRow}>
+                <IconSymbol name="arrow.triangle.2.circlepath" size={16} color={theme.colors.primary} />
+                <Text style={styles.recurringLabel}>Transaction récurrente</Text>
+              </View>
+              <Text style={styles.recurringDescription}>
+                {isRecurring ? 'Sera créée automatiquement' : 'Activer pour répéter automatiquement'}
+              </Text>
+            </View>
+            <Switch
+              value={isRecurring}
+              onValueChange={setIsRecurring}
+              trackColor={{ false: theme.colors.surfaceMedium, true: theme.colors.primary }}
+              thumbColor={theme.colors.textOnPrimary}
+            />
+          </View>
+        </View>
+
+        {isRecurring && (
+          <View style={styles.section}>
+            <Text style={styles.label}>Fréquence</Text>
+            <FrequencySelector value={frequency} onChange={setFrequency} />
+          </View>
+        )}
+
+        <CategorySelector
+          title="Revenus"
+          categories={incomeCategories}
+          selectedId={selectedCategory}
+          onSelect={setSelectedCategory}
+        />
+
+        <CategorySelector
+          title="Dépenses"
+          categories={expenseCategories}
+          selectedId={selectedCategory}
+          onSelect={setSelectedCategory}
+        />
+
+        <TouchableOpacity
+          style={[
+            styles.submitButton,
+            (!amount || !selectedCategory || isCreating) && styles.submitButtonDisabled,
+          ]}
+          onPress={handleSubmit}
+          disabled={!amount || !selectedCategory || isCreating}
+          activeOpacity={0.85}
+        >
+          <Text style={styles.submitButtonText}>
+            {isCreating
+              ? 'Ajout en cours...'
+              : isRecurring
+              ? 'Créer la transaction récurrente'
+              : 'Ajouter la transaction'}
+          </Text>
+        </TouchableOpacity>
+      </ScrollView>
+    </KeyboardAvoidingView>
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-  },
-  scrollView: {
-    flex: 1,
-  },
-  header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    padding: 20,
-    paddingTop: 60,
-    borderBottomWidth: 1,
-    borderBottomColor: 'rgba(255, 255, 255, 0.1)',
-  },
-  headerButton: {
-    padding: 5,
-  },
-  cancelButton: {
-    fontSize: 24,
-    color: '#fff',
-    fontWeight: 'bold',
-  },
-  title: {
-    fontSize: 20,
-    fontWeight: 'bold',
-    color: '#fff',
-  },
-  section: {
-    padding: 20,
-    borderBottomWidth: 1,
-    borderBottomColor: 'rgba(255, 255, 255, 0.1)',
-  },
-  label: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: 'rgba(255, 255, 255, 0.7)',
-    marginBottom: 10,
-  },
-  amountInput: {
-    fontSize: 48,
-    fontWeight: 'bold',
-    color: '#fff',
-    padding: 0,
-  },
-  textInput: {
-    fontSize: 16,
-    padding: 12,
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.18)',
-    color: '#fff',
-  },
-  recurringToggle: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    backgroundColor: 'rgba(96, 165, 250, 0.1)',
-    borderRadius: 16,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: 'rgba(96, 165, 250, 0.3)',
-  },
-  recurringInfo: {
-    flex: 1,
-    marginRight: 12,
-  },
-  recurringLabel: {
-    color: '#fff',
-    fontSize: 16,
-    fontWeight: '600',
-    marginBottom: 4,
-  },
-  recurringDescription: {
-    color: '#cbd5e1',
-    fontSize: 12,
-    lineHeight: 16,
-  },
-  frequencyGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 10,
-  },
-  frequencyCard: {
-    flex: 1,
-    minWidth: '45%',
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
-    borderRadius: 12,
-    borderWidth: 2,
-    borderColor: 'transparent',
-    padding: 12,
-    alignItems: 'center',
-  },
-  frequencyCardSelected: {
-    backgroundColor: 'rgba(96, 165, 250, 0.2)',
-    borderColor: '#60a5fa',
-  },
-  frequencyIcon: {
-    fontSize: 24,
-    marginBottom: 4,
-  },
-  frequencyLabel: {
-    color: '#fff',
-    fontSize: 12,
-    fontWeight: '500',
-  },
-  sectionTitle: {
-    fontSize: 16,
-    fontWeight: 'bold',
-    marginBottom: 15,
-    color: '#fff',
-  },
-  categoriesGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 10,
-  },
-  categoryCard: {
-    width: '30%',
-    aspectRatio: 1,
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
-    borderRadius: 16,
-    borderWidth: 2,
-    borderColor: 'transparent',
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 10,
-  },
-  categoryCardSelected: {
-    backgroundColor: 'rgba(96, 165, 250, 0.2)',
-    borderWidth: 2,
-  },
-  categoryIcon: {
-    fontSize: 32,
-    marginBottom: 5,
-  },
-  categoryName: {
-    fontSize: 12,
-    textAlign: 'center',
-    fontWeight: '500',
-    color: '#fff',
-  },
-  submitButton: {
-    backgroundColor: '#60a5fa',
-    margin: 20,
-    marginTop: 10,
-    padding: 18,
-    borderRadius: 16,
-    alignItems: 'center',
-    shadowColor: '#3b82f6',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
-    shadowRadius: 8,
-    elevation: 6,
-  },
-  submitButtonDisabled: {
-    backgroundColor: 'rgba(203, 213, 225, 0.2)',
-    shadowOpacity: 0,
-    elevation: 0,
-  },
-  submitButtonText: {
-    color: '#fff',
-    fontSize: 16,
-    fontWeight: 'bold',
-  },
-  dateDisplay: {
-    backgroundColor: 'rgba(96, 165, 250, 0.1)',
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: 'rgba(96, 165, 250, 0.3)',
-    padding: 16,
-    alignItems: 'center',
-    marginBottom: 12,
-  },
-  dateText: {
-    color: '#60a5fa',
-    fontSize: 16,
-    fontWeight: '600',
-    textAlign: 'center',
-  },
-  dateButtons: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  dateButton: {
-    flex: 1,
-    minWidth: '45%',
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.18)',
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    alignItems: 'center',
-  },
-  dateButtonText: {
-    color: '#cbd5e1',
-    fontSize: 13,
-    fontWeight: '500',
-  },
-});
+function makeStyles(theme: ReturnType<typeof useTheme>['theme']) {
+  const { colors, spacing, radius, shadows } = theme;
+  return StyleSheet.create({
+    container: {
+      flex: 1,
+    },
+    scrollView: {
+      flex: 1,
+    },
+    scrollContent: {
+      paddingBottom: 60,
+    },
+    header: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      paddingHorizontal: spacing.xl,
+      paddingTop: 60,
+      paddingBottom: spacing.lg,
+    },
+    closeButton: {
+      width: 36,
+      height: 36,
+      borderRadius: radius.full,
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+      justifyContent: 'center',
+      alignItems: 'center',
+    },
+    title: {
+      fontSize: 18,
+      fontWeight: '700',
+      color: colors.text,
+    },
+    headerSpacer: {
+      width: 36,
+    },
+    section: {
+      paddingHorizontal: spacing.xl,
+      paddingVertical: spacing.lg,
+    },
+    scanButton: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.md,
+      backgroundColor: colors.primarySoft,
+      borderRadius: radius.md,
+      padding: spacing.md,
+      borderWidth: 1,
+      borderColor: colors.primary,
+    },
+    scanButtonDisabled: {
+      opacity: 0.6,
+    },
+    scanIconBubble: {
+      width: 38,
+      height: 38,
+      borderRadius: radius.full,
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+      justifyContent: 'center',
+      alignItems: 'center',
+    },
+    scanTitle: {
+      color: colors.text,
+      fontSize: 14,
+      fontWeight: '700',
+      marginBottom: 2,
+    },
+    scanSubtitle: {
+      color: colors.textSecondary,
+      fontSize: 11,
+    },
+    label: {
+      fontSize: 12,
+      fontWeight: '700',
+      color: colors.textSecondary,
+      marginBottom: spacing.sm,
+      letterSpacing: 0.5,
+      textTransform: 'uppercase',
+    },
+    textInput: {
+      fontSize: 15,
+      padding: spacing.md,
+      backgroundColor: colors.surface,
+      borderRadius: radius.sm,
+      borderWidth: 1,
+      borderColor: colors.border,
+      color: colors.text,
+    },
+    recurringToggle: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      backgroundColor: colors.surface,
+      borderRadius: radius.md,
+      padding: spacing.lg,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    recurringInfo: {
+      flex: 1,
+      marginRight: spacing.md,
+    },
+    recurringTitleRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm,
+      marginBottom: spacing.xs,
+    },
+    recurringLabel: {
+      color: colors.text,
+      fontSize: 15,
+      fontWeight: '600',
+    },
+    recurringDescription: {
+      color: colors.textTertiary,
+      fontSize: 12,
+      lineHeight: 16,
+    },
+    submitButton: {
+      backgroundColor: colors.primary,
+      marginHorizontal: spacing.xl,
+      marginTop: spacing.lg,
+      padding: spacing.lg,
+      borderRadius: radius.md,
+      alignItems: 'center',
+      ...shadows.button,
+    },
+    submitButtonDisabled: {
+      backgroundColor: colors.surfaceStrong,
+      shadowOpacity: 0,
+      elevation: 0,
+    },
+    submitButtonText: {
+      color: colors.textOnPrimary,
+      fontSize: 15,
+      fontWeight: '700',
+      letterSpacing: 0.3,
+    },
+    dateButtons: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: spacing.sm,
+      marginTop: spacing.md,
+    },
+    dateButton: {
+      flex: 1,
+      minWidth: '45%',
+      backgroundColor: colors.surface,
+      borderRadius: radius.xs,
+      borderWidth: 1,
+      borderColor: colors.border,
+      paddingVertical: spacing.sm,
+      alignItems: 'center',
+    },
+    dateButtonText: {
+      color: colors.textSecondary,
+      fontSize: 13,
+      fontWeight: '500',
+    },
+  });
+}

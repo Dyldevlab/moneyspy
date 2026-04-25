@@ -1,10 +1,25 @@
 import { DateRangeSelector } from '@/components/DateRangeSelector';
+import { EmptyState } from '@/components/EmptyState';
+import { ErrorState } from '@/components/ErrorState';
+import { GraphsSkeleton } from '@/components/Skeleton';
+import { useTheme } from '@/contexts/ThemeContext';
 import { useStatistics } from '@/hooks/useStatistics';
-import { Dimensions, ScrollView, StyleSheet, Text, View, ActivityIndicator, RefreshControl } from 'react-native';
-import { useState } from 'react';
-import { LineChart, PieChart, BarChart } from 'react-native-chart-kit';
+import { router } from 'expo-router';
+import { useMemo, useState } from 'react';
+import {
+  Dimensions,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import { BarChart, LineChart, PieChart } from 'react-native-gifted-charts';
 
 export default function GraphsScreen() {
+  const { theme } = useTheme();
+  const styles = useMemo(() => makeStyles(theme), [theme]);
+
   const {
     balance,
     income,
@@ -12,6 +27,7 @@ export default function GraphsScreen() {
     monthlyTrend,
     categorySpending,
     loading,
+    error,
     refresh,
     setDateRange,
     currentDateRange,
@@ -19,6 +35,7 @@ export default function GraphsScreen() {
 
   const [refreshing, setRefreshing] = useState(false);
   const screenWidth = Dimensions.get('window').width;
+  const chartWidth = screenWidth - 96;
 
   const onRefresh = async () => {
     setRefreshing(true);
@@ -26,79 +43,76 @@ export default function GraphsScreen() {
     setRefreshing(false);
   };
 
-  const chartConfig = {
-    backgroundColor: 'transparent',
-    backgroundGradientFrom: 'rgba(255, 255, 255, 0.08)',
-    backgroundGradientTo: 'rgba(255, 255, 255, 0.08)',
-    decimalPlaces: 0,
-    color: (opacity = 1) => `rgba(96, 165, 250, ${opacity})`,
-    labelColor: (opacity = 1) => `rgba(255, 255, 255, ${opacity})`,
-    style: {
-      borderRadius: 16,
-    },
-    propsForDots: {
-      r: '6',
-      strokeWidth: '2',
-      stroke: '#60a5fa',
-    },
-    propsForBackgroundLines: {
-      strokeDasharray: '',
-      stroke: 'rgba(255, 255, 255, 0.1)',
-    },
-  };
+  // ─── Données LineChart : tendance 6 mois ───
+  const incomeData = monthlyTrend.map(m => ({
+    value: m.income,
+    label: m.month.split(' ')[0].slice(0, 3),
+    dataPointText: '',
+  }));
+  const expensesData = monthlyTrend.map(m => ({
+    value: m.expenses,
+    label: m.month.split(' ')[0].slice(0, 3),
+    dataPointText: '',
+  }));
 
-  // Préparer les données pour LineChart (tendance mensuelle)
-  const lineChartData = monthlyTrend.length > 0 ? {
-    labels: monthlyTrend.map(m => m.month.split(' ')[0]), // Juste le mois (Jan, Feb, etc.)
-    datasets: [
-      {
-        data: monthlyTrend.map(m => m.income),
-        color: (opacity = 1) => `rgba(16, 185, 129, ${opacity})`, // Vert pour revenus
-        strokeWidth: 3,
-      },
-      {
-        data: monthlyTrend.map(m => m.expenses),
-        color: (opacity = 1) => `rgba(239, 68, 68, ${opacity})`, // Rouge pour dépenses
-        strokeWidth: 3,
-      },
-    ],
-    legend: ['Revenus', 'Dépenses']
-  } : null;
+  // ─── Données PieChart : répartition dépenses (top 5) ───
+  const fallbackColors = [
+    theme.colors.primary,
+    theme.colors.success,
+    theme.colors.warning,
+    theme.colors.danger,
+    '#8b5cf6',
+  ];
+  const top5 = categorySpending.slice(0, 5);
+  const totalTop5 = top5.reduce((sum, c) => sum + c.amount, 0);
+  const pieData = top5.map((cat, index) => ({
+    value: cat.amount,
+    color: cat.categoryColor || fallbackColors[index % fallbackColors.length],
+    text: totalTop5 > 0 ? `${Math.round((cat.amount / totalTop5) * 100)}%` : '',
+  }));
 
-  // Préparer les données pour PieChart (dépenses par catégorie)
-  const pieChartData = categorySpending.slice(0, 5).map((cat, index) => {
-    const colors = ['#60a5fa', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6'];
-    return {
-      name: cat.categoryName,
-      amount: cat.amount,
-      color: cat.categoryColor || colors[index % colors.length],
-      legendFontColor: '#ffffff',
-      legendFontSize: 14,
-    };
-  });
+  // ─── Données BarChart : top 4 catégories budget vs dépensé ───
+  const top4 = categorySpending.slice(0, 4);
+  const barData = top4.flatMap((cat, index) => [
+    {
+      value: cat.budget,
+      label: cat.categoryIcon,
+      labelTextStyle: { fontSize: 16 },
+      spacing: 2,
+      frontColor: theme.colors.primary,
+    },
+    {
+      value: cat.amount,
+      frontColor: theme.colors.danger,
+      spacing: index === top4.length - 1 ? 0 : 24,
+    },
+  ]);
 
-  // Préparer les données pour BarChart (budget vs réel)
-  const barChartData = categorySpending.length > 0 ? {
-    labels: categorySpending.slice(0, 4).map(c => c.categoryIcon),
-    datasets: [
-      {
-        data: categorySpending.slice(0, 4).map(c => c.budget),
-        color: (opacity = 1) => `rgba(96, 165, 250, ${opacity})`, // Bleu pour budget
-      },
-      {
-        data: categorySpending.slice(0, 4).map(c => c.amount),
-        color: (opacity = 1) => `rgba(239, 68, 68, ${opacity})`, // Rouge pour dépenses
-      },
-    ],
-    legend: ['Budget', 'Dépensé']
-  } : null;
+  const maxBarValue = Math.max(
+    ...top4.flatMap(c => [c.budget, c.amount]),
+    1
+  );
 
   if (loading && !refreshing) {
     return (
-      <View style={styles.loadingContainer}>
-        <ActivityIndicator size="large" color="#60a5fa" />
-        <Text style={styles.loadingText}>Chargement des statistiques...</Text>
-      </View>
+      <ScrollView style={styles.container} contentContainerStyle={styles.scrollContent}>
+        <View style={styles.header}>
+          <Text style={styles.headerTitle}>Statistiques</Text>
+          <Text style={styles.headerSubtitle}>Analyse de vos finances</Text>
+        </View>
+        <GraphsSkeleton />
+      </ScrollView>
+    );
+  }
+
+  if (error) {
+    return (
+      <ScrollView style={styles.container} contentContainerStyle={styles.scrollContent}>
+        <View style={styles.header}>
+          <Text style={styles.headerTitle}>Statistiques</Text>
+        </View>
+        <ErrorState message={error} onRetry={() => refresh()} />
+      </ScrollView>
     );
   }
 
@@ -110,19 +124,19 @@ export default function GraphsScreen() {
         <RefreshControl
           refreshing={refreshing}
           onRefresh={onRefresh}
-          tintColor="#fff"
+          tintColor={theme.colors.primary}
+          colors={[theme.colors.primary]}
+          progressBackgroundColor={theme.colors.surfaceStrong}
         />
       }
     >
-      {/* En-tête */}
       <View style={styles.header}>
         <Text style={styles.headerTitle}>Statistiques</Text>
         <Text style={styles.headerSubtitle}>Analyse de vos finances</Text>
       </View>
 
-      {/* Cartes récapitulatives */}
       <View style={styles.summaryContainer}>
-        <View style={[styles.summaryCard, styles.balanceCard]}>
+        <View style={styles.balanceCard}>
           <Text style={styles.summaryLabel}>Solde actuel</Text>
           <Text style={styles.summaryValue}>
             {balance.toLocaleString('fr-FR', { minimumFractionDigits: 2 })} €
@@ -130,356 +144,440 @@ export default function GraphsScreen() {
         </View>
 
         <View style={styles.summaryRow}>
-          <View style={[styles.summaryCard, styles.incomeCard]}>
-            <Text style={styles.summaryLabel}>Revenus</Text>
-            <Text style={[styles.summaryValue, styles.incomeValue]}>
+          <View style={[styles.miniCard, { backgroundColor: theme.colors.successSoft }]}>
+            <Text style={[styles.miniLabel, { color: theme.colors.success }]}>Revenus</Text>
+            <Text style={[styles.miniValue, { color: theme.colors.success }]}>
               +{income.toLocaleString('fr-FR', { minimumFractionDigits: 0 })} €
             </Text>
           </View>
 
-          <View style={[styles.summaryCard, styles.expenseCard]}>
-            <Text style={styles.summaryLabel}>Dépenses</Text>
-            <Text style={[styles.summaryValue, styles.expenseValue]}>
+          <View style={[styles.miniCard, { backgroundColor: theme.colors.dangerSoft }]}>
+            <Text style={[styles.miniLabel, { color: theme.colors.danger }]}>Dépenses</Text>
+            <Text style={[styles.miniValue, { color: theme.colors.danger }]}>
               -{expenses.toLocaleString('fr-FR', { minimumFractionDigits: 0 })} €
             </Text>
           </View>
         </View>
       </View>
 
-      {/* Filtrage par dates */}
-      <DateRangeSelector
-        selected={currentDateRange}
-        onSelect={setDateRange}
-      />
+      <DateRangeSelector selected={currentDateRange} onSelect={setDateRange} />
 
-      {/* Graphique de tendance mensuelle */}
-      {lineChartData && (
+      {monthlyTrend.length > 0 && (
         <View style={styles.chartContainer}>
-          <Text style={styles.chartTitle}>📈 Tendance sur 6 mois</Text>
+          <Text style={styles.chartTitle}>Tendance sur 6 mois</Text>
           <View style={styles.chartCard}>
             <LineChart
-              data={lineChartData}
-              width={screenWidth - 64}
-              height={220}
-              chartConfig={chartConfig}
-              bezier
-              style={styles.chart}
-              withVerticalLabels={true}
-              withHorizontalLabels={true}
-              withDots={true}
-              withShadow={false}
-              withInnerLines={false}
-              withOuterLines={false}
+              data={incomeData}
+              data2={expensesData}
+              width={chartWidth}
+              height={200}
+              spacing={chartWidth / Math.max(monthlyTrend.length, 1) - 8}
+              initialSpacing={10}
+              endSpacing={10}
+              color1={theme.colors.success}
+              color2={theme.colors.danger}
+              thickness={3}
+              curved
+              hideRules
+              hideYAxisText
+              xAxisColor={theme.colors.divider}
+              xAxisLabelTextStyle={{ color: theme.colors.textTertiary, fontSize: 11 }}
+              yAxisColor="transparent"
+              dataPointsColor1={theme.colors.success}
+              dataPointsColor2={theme.colors.danger}
+              dataPointsRadius={4}
+              areaChart
+              startFillColor1={theme.colors.success}
+              startFillColor2={theme.colors.danger}
+              startOpacity={0.2}
+              endOpacity={0}
+              isAnimated
+              animationDuration={800}
             />
-          </View>
-        </View>
-      )}
-
-      {/* Graphique camembert des dépenses par catégorie */}
-      {pieChartData.length > 0 && (
-        <View style={styles.chartContainer}>
-          <Text style={styles.chartTitle}>💰 Répartition des dépenses</Text>
-          <View style={styles.chartCard}>
-            <PieChart
-              data={pieChartData}
-              width={screenWidth - 64}
-              height={220}
-              chartConfig={chartConfig}
-              accessor="amount"
-              backgroundColor="transparent"
-              paddingLeft="15"
-              center={[10, 0]}
-              absolute
-              style={styles.chart}
-            />
-          </View>
-        </View>
-      )}
-
-      {/* Graphique à barres Budget vs Réel */}
-      {barChartData && categorySpending.length > 0 && (
-        <View style={styles.chartContainer}>
-          <Text style={styles.chartTitle}>📊 Budget vs Dépenses</Text>
-          <View style={styles.chartCard}>
-            <BarChart
-              data={barChartData}
-              width={screenWidth - 64}
-              height={220}
-              chartConfig={chartConfig}
-              style={styles.chart}
-              showValuesOnTopOfBars={false}
-              withInnerLines={false}
-              yAxisLabel=""
-              yAxisSuffix="€"
-              fromZero={true}
-            />
-            <View style={styles.barLegend}>
+            <View style={styles.legend}>
               <View style={styles.legendItem}>
-                <View style={[styles.legendDot, { backgroundColor: '#60a5fa' }]} />
-                <Text style={styles.legendText}>Budget alloué</Text>
+                <View style={[styles.legendDot, { backgroundColor: theme.colors.success }]} />
+                <Text style={styles.legendText}>Revenus</Text>
               </View>
               <View style={styles.legendItem}>
-                <View style={[styles.legendDot, { backgroundColor: '#ef4444' }]} />
-                <Text style={styles.legendText}>Dépenses réelles</Text>
+                <View style={[styles.legendDot, { backgroundColor: theme.colors.danger }]} />
+                <Text style={styles.legendText}>Dépenses</Text>
               </View>
             </View>
           </View>
         </View>
       )}
 
-      {/* Liste détaillée des catégories */}
-      {categorySpending.length > 0 && (
+      {pieData.length > 0 && (
         <View style={styles.chartContainer}>
-          <Text style={styles.chartTitle}>🏷️ Détail par catégorie</Text>
-          <View style={styles.chartCard}>
-            {categorySpending.map((cat, index) => (
-              <View key={index} style={styles.categoryRow}>
-                <View style={styles.categoryInfo}>
-                  <Text style={styles.categoryIcon}>{cat.categoryIcon}</Text>
-                  <View style={styles.categoryDetails}>
-                    <Text style={styles.categoryName}>{cat.categoryName}</Text>
-                    <View style={styles.progressBarContainer}>
-                      <View
-                        style={[
-                          styles.progressBar,
-                          {
-                            width: `${Math.min(cat.percentage, 100)}%`,
-                            backgroundColor: cat.categoryColor || '#60a5fa',
-                          },
-                        ]}
-                      />
-                    </View>
-                  </View>
-                </View>
-                <View style={styles.categoryAmounts}>
-                  <Text style={styles.categoryAmount}>
-                    {cat.amount.toFixed(0)} €
-                  </Text>
-                  <Text style={[
-                    styles.categoryPercentage,
-                    cat.percentage >= 100 ? styles.overBudget :
-                    cat.percentage >= 80 ? styles.nearBudget : styles.underBudget
-                  ]}>
-                    {cat.percentage.toFixed(0)}%
+          <Text style={styles.chartTitle}>Répartition des dépenses</Text>
+          <View style={[styles.chartCard, styles.pieCard]}>
+            <PieChart
+              data={pieData}
+              radius={90}
+              innerRadius={56}
+              donut
+              showText
+              textColor={theme.colors.textOnPrimary}
+              textSize={11}
+              fontWeight="700"
+              centerLabelComponent={() => (
+                <View style={styles.pieCenter}>
+                  <Text style={styles.pieCenterLabel}>Total</Text>
+                  <Text style={styles.pieCenterValue}>
+                    {totalTop5.toFixed(0)}€
                   </Text>
                 </View>
-              </View>
-            ))}
+              )}
+              isAnimated
+              animationDuration={600}
+            />
+            <View style={styles.pieLegend}>
+              {top5.map((cat, idx) => (
+                <View key={cat.categoryId} style={styles.pieLegendRow}>
+                  <View
+                    style={[
+                      styles.legendDot,
+                      { backgroundColor: cat.categoryColor || fallbackColors[idx % fallbackColors.length] },
+                    ]}
+                  />
+                  <Text style={styles.pieLegendText} numberOfLines={1}>
+                    {cat.categoryIcon} {cat.categoryName}
+                  </Text>
+                  <Text style={styles.pieLegendAmount}>{cat.amount.toFixed(0)}€</Text>
+                </View>
+              ))}
+            </View>
           </View>
         </View>
       )}
 
-      {/* Message si pas de données */}
-      {monthlyTrend.length === 0 && categorySpending.length === 0 && (
-        <View style={styles.emptyState}>
-          <Text style={styles.emptyIcon}>📊</Text>
-          <Text style={styles.emptyTitle}>Pas encore de statistiques</Text>
-          <Text style={styles.emptySubtitle}>
-            Ajoutez des transactions pour voir vos graphiques
-          </Text>
+      {top4.length > 0 && (
+        <View style={styles.chartContainer}>
+          <Text style={styles.chartTitle}>Budget vs Dépenses</Text>
+          <View style={styles.chartCard}>
+            <BarChart
+              data={barData}
+              width={chartWidth}
+              height={180}
+              barWidth={18}
+              barBorderRadius={6}
+              maxValue={maxBarValue * 1.15}
+              hideRules
+              xAxisColor={theme.colors.divider}
+              xAxisLabelTextStyle={{ color: theme.colors.textTertiary, fontSize: 11 }}
+              yAxisColor="transparent"
+              hideYAxisText
+              isAnimated
+              animationDuration={600}
+            />
+            <View style={styles.legend}>
+              <View style={styles.legendItem}>
+                <View style={[styles.legendDot, { backgroundColor: theme.colors.primary }]} />
+                <Text style={styles.legendText}>Budget</Text>
+              </View>
+              <View style={styles.legendItem}>
+                <View style={[styles.legendDot, { backgroundColor: theme.colors.danger }]} />
+                <Text style={styles.legendText}>Dépensé</Text>
+              </View>
+            </View>
+          </View>
         </View>
+      )}
+
+      {categorySpending.length > 0 && (
+        <View style={styles.chartContainer}>
+          <Text style={styles.chartTitle}>Détail par catégorie</Text>
+          <View style={styles.chartCard}>
+            {categorySpending.map((cat, index) => {
+              const statusColor =
+                cat.percentage >= 100
+                  ? theme.colors.danger
+                  : cat.percentage >= 80
+                  ? theme.colors.warning
+                  : theme.colors.success;
+              return (
+                <View
+                  key={cat.categoryId}
+                  style={[
+                    styles.categoryRow,
+                    index === categorySpending.length - 1 && styles.categoryRowLast,
+                  ]}
+                >
+                  <View style={styles.categoryInfo}>
+                    <Text style={styles.categoryIcon}>{cat.categoryIcon}</Text>
+                    <View style={styles.categoryDetails}>
+                      <Text style={styles.categoryName}>{cat.categoryName}</Text>
+                      <View style={styles.progressBarContainer}>
+                        <View
+                          style={[
+                            styles.progressBar,
+                            {
+                              width: `${Math.min(cat.percentage, 100)}%`,
+                              backgroundColor: cat.categoryColor || theme.colors.primary,
+                            },
+                          ]}
+                        />
+                      </View>
+                    </View>
+                  </View>
+                  <View style={styles.categoryAmounts}>
+                    <Text style={styles.categoryAmount}>{cat.amount.toFixed(0)} €</Text>
+                    <Text style={[styles.categoryPercentage, { color: statusColor }]}>
+                      {cat.percentage.toFixed(0)}%
+                    </Text>
+                  </View>
+                </View>
+              );
+            })}
+          </View>
+        </View>
+      )}
+
+      {monthlyTrend.length === 0 && categorySpending.length === 0 && (
+        <EmptyState
+          icon="chart.bar.fill"
+          title="Pas encore de statistiques"
+          description="Ajoute quelques transactions pour voir tes tendances, ta répartition par catégorie et ton budget vs réel."
+          actionLabel="Ajouter une transaction"
+          onAction={() => router.push('/add-transactions')}
+        />
       )}
     </ScrollView>
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-  },
-  scrollContent: {
-    paddingBottom: 40,
-  },
-  loadingContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  loadingText: {
-    color: '#fff',
-    fontSize: 16,
-    marginTop: 12,
-  },
-  header: {
-    paddingTop: 60,
-    paddingHorizontal: 20,
-    paddingBottom: 20,
-  },
-  headerTitle: {
-    color: '#fff',
-    fontSize: 32,
-    fontWeight: 'bold',
-    marginBottom: 4,
-  },
-  headerSubtitle: {
-    color: '#cbd5e1',
-    fontSize: 16,
-  },
-  summaryContainer: {
-    paddingHorizontal: 20,
-    marginBottom: 20,
-  },
-  summaryCard: {
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
-    borderRadius: 20,
-    padding: 20,
-    marginBottom: 12,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.18)',
-  },
-  balanceCard: {
-    alignItems: 'center',
-  },
-  summaryRow: {
-    flexDirection: 'row',
-    gap: 12,
-  },
-  incomeCard: {
-    flex: 1,
-  },
-  expenseCard: {
-    flex: 1,
-  },
-  summaryLabel: {
-    color: '#cbd5e1',
-    fontSize: 14,
-    marginBottom: 8,
-  },
-  summaryValue: {
-    color: '#fff',
-    fontSize: 24,
-    fontWeight: 'bold',
-  },
-  incomeValue: {
-    color: '#10b981',
-  },
-  expenseValue: {
-    color: '#ef4444',
-  },
-  chartContainer: {
-    paddingHorizontal: 20,
-    marginBottom: 24,
-  },
-  chartTitle: {
-    color: '#fff',
-    fontSize: 18,
-    fontWeight: '600',
-    marginBottom: 12,
-  },
-  chartCard: {
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
-    borderRadius: 20,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.18)',
-    alignItems: 'center',
-  },
-  chart: {
-    marginVertical: 8,
-    borderRadius: 16,
-  },
-  barLegend: {
-    flexDirection: 'row',
-    justifyContent: 'center',
-    gap: 24,
-    marginTop: 12,
-    paddingTop: 12,
-    borderTopWidth: 1,
-    borderTopColor: 'rgba(255, 255, 255, 0.1)',
-  },
-  legendItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  legendDot: {
-    width: 12,
-    height: 12,
-    borderRadius: 6,
-  },
-  legendText: {
-    color: '#fff',
-    fontSize: 12,
-  },
-  categoryRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingVertical: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: 'rgba(255, 255, 255, 0.1)',
-  },
-  categoryInfo: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flex: 1,
-    gap: 12,
-  },
-  categoryIcon: {
-    fontSize: 24,
-  },
-  categoryDetails: {
-    flex: 1,
-  },
-  categoryName: {
-    color: '#fff',
-    fontSize: 14,
-    fontWeight: '500',
-    marginBottom: 4,
-  },
-  progressBarContainer: {
-    width: '100%',
-    height: 6,
-    backgroundColor: 'rgba(255, 255, 255, 0.1)',
-    borderRadius: 3,
-    overflow: 'hidden',
-  },
-  progressBar: {
-    height: '100%',
-    borderRadius: 3,
-  },
-  categoryAmounts: {
-    alignItems: 'flex-end',
-  },
-  categoryAmount: {
-    color: '#fff',
-    fontSize: 16,
-    fontWeight: '600',
-    marginBottom: 2,
-  },
-  categoryPercentage: {
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  overBudget: {
-    color: '#ef4444',
-  },
-  nearBudget: {
-    color: '#f59e0b',
-  },
-  underBudget: {
-    color: '#10b981',
-  },
-  emptyState: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    paddingVertical: 80,
-  },
-  emptyIcon: {
-    fontSize: 64,
-    marginBottom: 16,
-  },
-  emptyTitle: {
-    color: '#fff',
-    fontSize: 20,
-    fontWeight: '600',
-    marginBottom: 8,
-  },
-  emptySubtitle: {
-    color: '#cbd5e1',
-    fontSize: 14,
-    textAlign: 'center',
-    paddingHorizontal: 40,
-  },
-});
+function makeStyles(theme: ReturnType<typeof useTheme>['theme']) {
+  const { colors, spacing, radius, shadows } = theme;
+  return StyleSheet.create({
+    container: {
+      flex: 1,
+    },
+    scrollContent: {
+      paddingBottom: 120,
+    },
+    loadingContainer: {
+      flex: 1,
+      justifyContent: 'center',
+      alignItems: 'center',
+    },
+    loadingText: {
+      color: colors.text,
+      fontSize: 15,
+      marginTop: spacing.md,
+    },
+    header: {
+      paddingTop: 60,
+      paddingHorizontal: spacing.xl,
+      paddingBottom: spacing.lg,
+    },
+    headerTitle: {
+      color: colors.text,
+      fontSize: 32,
+      fontWeight: '800',
+      letterSpacing: -0.5,
+      marginBottom: 2,
+    },
+    headerSubtitle: {
+      color: colors.textSecondary,
+      fontSize: 14,
+    },
+    summaryContainer: {
+      paddingHorizontal: spacing.xl,
+      marginBottom: spacing.xl,
+    },
+    balanceCard: {
+      backgroundColor: colors.surface,
+      borderRadius: radius.lg,
+      paddingVertical: spacing.xl,
+      paddingHorizontal: spacing.xl,
+      marginBottom: spacing.md,
+      borderWidth: 1,
+      borderColor: colors.border,
+      alignItems: 'center',
+    },
+    summaryLabel: {
+      color: colors.textTertiary,
+      fontSize: 12,
+      fontWeight: '600',
+      letterSpacing: 1.2,
+      textTransform: 'uppercase',
+      marginBottom: 6,
+    },
+    summaryValue: {
+      color: colors.text,
+      fontSize: 32,
+      fontWeight: '800',
+    },
+    summaryRow: {
+      flexDirection: 'row',
+      gap: spacing.md,
+    },
+    miniCard: {
+      flex: 1,
+      borderRadius: radius.md,
+      padding: spacing.lg,
+    },
+    miniLabel: {
+      fontSize: 11,
+      fontWeight: '700',
+      letterSpacing: 0.5,
+      textTransform: 'uppercase',
+      marginBottom: spacing.xs,
+    },
+    miniValue: {
+      fontSize: 18,
+      fontWeight: '700',
+    },
+    chartContainer: {
+      paddingHorizontal: spacing.xl,
+      marginBottom: spacing.xxl,
+    },
+    chartTitle: {
+      color: colors.text,
+      fontSize: 16,
+      fontWeight: '700',
+      marginBottom: spacing.md,
+    },
+    chartCard: {
+      backgroundColor: colors.surface,
+      borderRadius: radius.lg,
+      padding: spacing.lg,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    pieCard: {
+      alignItems: 'center',
+    },
+    pieCenter: {
+      justifyContent: 'center',
+      alignItems: 'center',
+    },
+    pieCenterLabel: {
+      color: colors.textTertiary,
+      fontSize: 11,
+      fontWeight: '600',
+    },
+    pieCenterValue: {
+      color: colors.text,
+      fontSize: 20,
+      fontWeight: '800',
+    },
+    pieLegend: {
+      width: '100%',
+      marginTop: spacing.lg,
+      gap: spacing.sm,
+    },
+    pieLegendRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm,
+    },
+    pieLegendText: {
+      flex: 1,
+      color: colors.text,
+      fontSize: 13,
+      fontWeight: '500',
+    },
+    pieLegendAmount: {
+      color: colors.textSecondary,
+      fontSize: 13,
+      fontWeight: '700',
+    },
+    legend: {
+      flexDirection: 'row',
+      justifyContent: 'center',
+      gap: spacing.xxl,
+      marginTop: spacing.md,
+      paddingTop: spacing.md,
+      borderTopWidth: 1,
+      borderTopColor: colors.divider,
+    },
+    legendItem: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm,
+    },
+    legendDot: {
+      width: 10,
+      height: 10,
+      borderRadius: radius.full,
+    },
+    legendText: {
+      color: colors.textSecondary,
+      fontSize: 12,
+      fontWeight: '500',
+    },
+    categoryRow: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      paddingVertical: spacing.md,
+      borderBottomWidth: 1,
+      borderBottomColor: colors.divider,
+    },
+    categoryRowLast: {
+      borderBottomWidth: 0,
+    },
+    categoryInfo: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      flex: 1,
+      gap: spacing.md,
+    },
+    categoryIcon: {
+      fontSize: 22,
+    },
+    categoryDetails: {
+      flex: 1,
+    },
+    categoryName: {
+      color: colors.text,
+      fontSize: 14,
+      fontWeight: '600',
+      marginBottom: spacing.xs,
+    },
+    progressBarContainer: {
+      width: '100%',
+      height: 5,
+      backgroundColor: colors.divider,
+      borderRadius: radius.xs,
+      overflow: 'hidden',
+    },
+    progressBar: {
+      height: '100%',
+      borderRadius: radius.xs,
+    },
+    categoryAmounts: {
+      alignItems: 'flex-end',
+    },
+    categoryAmount: {
+      color: colors.text,
+      fontSize: 15,
+      fontWeight: '700',
+      marginBottom: 2,
+    },
+    categoryPercentage: {
+      fontSize: 11,
+      fontWeight: '700',
+    },
+    emptyState: {
+      flex: 1,
+      justifyContent: 'center',
+      alignItems: 'center',
+      paddingVertical: 80,
+    },
+    emptyTitle: {
+      color: colors.text,
+      fontSize: 18,
+      fontWeight: '700',
+      marginBottom: spacing.sm,
+    },
+    emptySubtitle: {
+      color: colors.textSecondary,
+      fontSize: 14,
+      textAlign: 'center',
+      paddingHorizontal: spacing.xxxl,
+    },
+  });
+}

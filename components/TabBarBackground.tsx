@@ -7,7 +7,7 @@ export default function TabBarBackground() {
   const { mode } = useTheme();
 
   // Gradient colors based on theme
-  const gradientColors = mode === 'dark'
+  const gradientColors: readonly [string, string, string] = mode === 'dark'
     ? ['rgba(26, 74, 92, 0.95)', 'rgba(13, 36, 56, 0.9)', 'rgba(9, 20, 32, 0.85)']
     : ['rgba(186, 230, 253, 0.9)', 'rgba(224, 242, 254, 0.85)', 'rgba(240, 249, 255, 0.8)'];
 

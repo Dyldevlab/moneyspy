@@ -1,39 +1,37 @@
-import { LinearGradient } from "expo-linear-gradient";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { Stack } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
 import { useEffect } from "react";
-import { StyleSheet } from "react-native";
+import { GestureHandlerRootView } from "react-native-gesture-handler";
 import "react-native-reanimated";
 
+import { Screen } from "@/components/Screen";
 import { AuthProvider } from "@/contexts/AuthContext";
-import { ThemeProvider, useTheme } from "@/contexts/ThemeContext";
 import { CurrencyProvider } from "@/contexts/CurrencyContext";
+import { ThemeProvider, useTheme } from "@/contexts/ThemeContext";
+import { ToastProvider } from "@/contexts/ToastContext";
+import { queryClient } from "@/lib/queryClient";
+import { initSentry } from "@/lib/sentry";
 
-// Prevent the splash screen from auto-hiding before asset loading is complete.
 SplashScreen.preventAutoHideAsync();
+initSentry();
 
 function RootLayoutContent() {
   const { mode } = useTheme();
 
-  const gradientColors: readonly [string, string, string] = mode === 'dark'
-    ? ["#4c669f", "#3b5998", "#192f6a"]
-    : ["#f0f9ff", "#e0f2fe", "#bae6fd"];
-
   return (
-    <LinearGradient
-      colors={gradientColors}
-      style={styles.background}
-    >
-      <Stack>
-        <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-        <Stack.Screen name="login" options={{ headerShown: false }} />
-        <Stack.Screen name="settings" options={{ headerShown: false }} />
-        <Stack.Screen name="add-transactions" options={{ headerShown: false }} />
-        <Stack.Screen name="+not-found" />
-      </Stack>
-      <StatusBar style={mode === 'dark' ? 'light' : 'dark'} />
-    </LinearGradient>
+    <Screen>
+      <ToastProvider>
+        <Stack screenOptions={{ contentStyle: { backgroundColor: 'transparent' } }}>
+          <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+          <Stack.Screen name="login" options={{ headerShown: false }} />
+          <Stack.Screen name="settings" options={{ headerShown: false }} />
+          <Stack.Screen name="add-transactions" options={{ headerShown: false }} />
+        </Stack>
+        <StatusBar style={mode === 'dark' ? 'light' : 'dark'} />
+      </ToastProvider>
+    </Screen>
   );
 }
 
@@ -42,18 +40,16 @@ export default function RootLayout() {
     SplashScreen.hideAsync();
   }, []);
   return (
-    <AuthProvider>
-      <ThemeProvider>
-        <CurrencyProvider>
-          <RootLayoutContent />
-        </CurrencyProvider>
-      </ThemeProvider>
-    </AuthProvider>
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <QueryClientProvider client={queryClient}>
+        <AuthProvider>
+          <ThemeProvider>
+            <CurrencyProvider>
+              <RootLayoutContent />
+            </CurrencyProvider>
+          </ThemeProvider>
+        </AuthProvider>
+      </QueryClientProvider>
+    </GestureHandlerRootView>
   );
 }
-
-const styles = StyleSheet.create({
-  background: {
-    flex: 1,
-  },
-});
