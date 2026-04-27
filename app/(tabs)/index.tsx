@@ -1,4 +1,5 @@
-import { BudgetAlerts } from "@/components/BudgetAlerts";
+import { AnimatedNumber } from "@/components/AnimatedNumber";
+import { DailyBudgetHero } from "@/components/DailyBudgetHero";
 import { CategoryDetailsModal } from "@/components/CategoryDetailsModal";
 import { ChangeIndicator } from "@/components/ChangeIndicator";
 import MyDataTable from "@/components/DataTable";
@@ -7,27 +8,29 @@ import { EditTransactionModal } from "@/components/EditTransactionModal";
 import { EmptyState } from "@/components/EmptyState";
 import { GoalModal } from "@/components/GoalModal";
 import { GoalsCarousel } from "@/components/GoalsCarousel";
-import { InsightsCarousel } from "@/components/InsightsCarousel";
+import { ScrollAwareFab, ScrollAwareFabHandle } from "@/components/ScrollAwareFab";
 import { HomeSkeleton } from "@/components/Skeleton";
+import { SubscriptionSuggestions } from "@/components/SubscriptionSuggestions";
 import { IconSymbol } from "@/components/ui/icon-symbol";
-import { useBudgetAlertNotifier } from "@/hooks/useBudgetAlertNotifier";
-import { useInsights } from "@/hooks/useInsights";
-import { useNotificationsBootstrap } from "@/hooks/useNotificationsBootstrap";
-import { useSavingsGoals } from "@/hooks/useSavingsGoals";
-import type { SavingsGoal } from "@/lib/supabase";
 import { useTheme } from "@/contexts/ThemeContext";
 import { useToast } from "@/contexts/ToastContext";
+import { useBudgetAlertNotifier } from "@/hooks/useBudgetAlertNotifier";
 import { useCategories } from "@/hooks/useCategories";
+import { useDailyBriefScheduler } from "@/hooks/useDailyBriefScheduler";
+import { useNotificationsBootstrap } from "@/hooks/useNotificationsBootstrap";
 import { useRecurringTransactions } from "@/hooks/useRecurringTransactions";
+import { useSavingsGoals } from "@/hooks/useSavingsGoals";
 import { useStatistics } from "@/hooks/useStatistics";
 import { useTransactions } from "@/hooks/useTransactions";
 import { haptic } from "@/lib/haptics";
-import { BudgetAlert } from "@/lib/supabase";
+import type { Category, SavingsGoal, Transaction } from "@/lib/supabase";
 import { useFocusEffect } from "@react-navigation/native";
 import { router } from 'expo-router';
-import React, { useCallback, useMemo, useState } from "react";
+import React, { useCallback, useMemo, useRef, useState } from "react";
 import { Alert, Platform, RefreshControl, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
-import { Provider as PaperProvider } from "react-native-paper";
+import Animated, { FadeInDown } from "react-native-reanimated";
+
+type EnrichedTransaction = Transaction & { category?: Category };
 
 export default function HomeScreen() {
   const { theme } = useTheme();
@@ -50,19 +53,20 @@ export default function HomeScreen() {
   const { transactions, loading: transLoading, fetchTransactions, deleteTransaction } = useTransactions();
   const { categories, loading: catLoading, fetchCategories } = useCategories();
   const { processRecurringTransactions } = useRecurringTransactions();
-  const { insights } = useInsights();
   const { goals } = useSavingsGoals();
   useBudgetAlertNotifier(budgetAlerts);
   useNotificationsBootstrap();
+  useDailyBriefScheduler();
   const [goalModalVisible, setGoalModalVisible] = useState(false);
   const [editingGoal, setEditingGoal] = useState<SavingsGoal | null>(null);
 
   const [refreshing, setRefreshing] = useState(false);
-  const [selectedTransaction, setSelectedTransaction] = useState<any>(null);
+  const [selectedTransaction, setSelectedTransaction] = useState<EnrichedTransaction | null>(null);
   const [isEditModalVisible, setIsEditModalVisible] = useState(false);
-  const [selectedCategory, setSelectedCategory] = useState<any>(null);
+  const [selectedCategory, setSelectedCategory] = useState<Category | null>(null);
   const [isCategoryModalVisible, setIsCategoryModalVisible] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const fabRef = useRef<ScrollAwareFabHandle>(null);
 
   const loading = statsLoading || transLoading || catLoading;
 
@@ -103,7 +107,7 @@ export default function HomeScreen() {
     setRefreshing(false);
   };
 
-  const handleTransactionPress = (transaction: any) => {
+  const handleTransactionPress = (transaction: EnrichedTransaction) => {
     setSelectedTransaction(transaction);
     setIsEditModalVisible(true);
   };
@@ -118,15 +122,7 @@ export default function HomeScreen() {
     await refreshStats();
   };
 
-  const handleAlertPress = (alert: BudgetAlert) => {
-    const category = categories.find(c => c.id === alert.categoryId);
-    if (category) {
-      setSelectedCategory(category);
-      setIsCategoryModalVisible(true);
-    }
-  };
-
-  const handleDeleteTransaction = (transaction: any) => {
+  const handleDeleteTransaction = (transaction: EnrichedTransaction) => {
     haptic.warning();
     Alert.alert(
       'Supprimer la transaction',
@@ -153,10 +149,12 @@ export default function HomeScreen() {
   };
 
   return (
-    <PaperProvider>
+    <View style={styles.root}>
       <ScrollView
         style={styles.container}
         contentContainerStyle={styles.scrollContent}
+        onScroll={() => fabRef.current?.notifyScroll()}
+        scrollEventThrottle={64}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -179,14 +177,21 @@ export default function HomeScreen() {
               <IconSymbol name="gearshape.fill" size={20} color={theme.colors.text} />
             </TouchableOpacity>
 
-            <View style={styles.balanceCard}>
-              <Text style={styles.balanceLabel}>Solde</Text>
-              <Text style={styles.balanceAmount}>
-                {balance.toLocaleString('fr-FR', {
-                  minimumFractionDigits: 2,
-                  maximumFractionDigits: 2
-                })} €
-              </Text>
+            <DailyBudgetHero />
+
+            <Animated.View
+              entering={FadeInDown.duration(360).delay(80).springify().damping(20)}
+              style={styles.secondaryCard}
+            >
+              <View style={styles.secondaryHeader}>
+                <Text style={styles.secondaryLabel}>Solde</Text>
+                <AnimatedNumber
+                  value={balance}
+                  decimals={2}
+                  suffix=" €"
+                  style={styles.secondaryAmount}
+                />
+              </View>
 
               <View style={styles.row}>
                 <View style={[styles.statCard, { backgroundColor: theme.colors.successSoft }]}>
@@ -194,12 +199,13 @@ export default function HomeScreen() {
                     <IconSymbol name="arrow.down" size={14} color={theme.colors.success} />
                     <Text style={[styles.statLabel, { color: theme.colors.success }]}>Entrées</Text>
                   </View>
-                  <Text style={[styles.statValue, { color: theme.colors.success }]}>
-                    +{income.toLocaleString('fr-FR', {
-                      minimumFractionDigits: 2,
-                      maximumFractionDigits: 2
-                    })} €
-                  </Text>
+                  <AnimatedNumber
+                    value={income}
+                    decimals={0}
+                    prefix="+"
+                    suffix=" €"
+                    style={[styles.statValue, { color: theme.colors.success }]}
+                  />
                   <ChangeIndicator pct={incomeChangePct} positiveIsGood />
                 </View>
                 <View style={[styles.statCard, { backgroundColor: theme.colors.dangerSoft }]}>
@@ -207,25 +213,24 @@ export default function HomeScreen() {
                     <IconSymbol name="arrow.up" size={14} color={theme.colors.danger} />
                     <Text style={[styles.statLabel, { color: theme.colors.danger }]}>Sorties</Text>
                   </View>
-                  <Text style={[styles.statValue, { color: theme.colors.danger }]}>
-                    -{expenses.toLocaleString('fr-FR', {
-                      minimumFractionDigits: 2,
-                      maximumFractionDigits: 2
-                    })} €
-                  </Text>
+                  <AnimatedNumber
+                    value={expenses}
+                    decimals={0}
+                    prefix="-"
+                    suffix=" €"
+                    style={[styles.statValue, { color: theme.colors.danger }]}
+                  />
                   <ChangeIndicator pct={expensesChangePct} positiveIsGood={false} />
                 </View>
               </View>
-            </View>
+            </Animated.View>
 
             <DateRangeSelector
               selected={currentDateRange}
               onSelect={setDateRange}
             />
 
-            <BudgetAlerts alerts={budgetAlerts} onAlertPress={handleAlertPress} />
-
-            <InsightsCarousel insights={insights} />
+            <SubscriptionSuggestions />
 
             <GoalsCarousel
               goals={goals}
@@ -271,7 +276,12 @@ export default function HomeScreen() {
                       clearButtonMode="while-editing"
                     />
                     {searchQuery.length > 0 && Platform.OS !== 'ios' && (
-                      <TouchableOpacity onPress={() => setSearchQuery('')} hitSlop={8}>
+                      <TouchableOpacity
+                        onPress={() => setSearchQuery('')}
+                        hitSlop={8}
+                        accessibilityRole="button"
+                        accessibilityLabel="Effacer la recherche"
+                      >
                         <IconSymbol name="xmark" size={14} color={theme.colors.textTertiary} />
                       </TouchableOpacity>
                     )}
@@ -293,15 +303,14 @@ export default function HomeScreen() {
             )}
           </>
         )}
-
-        <TouchableOpacity
-          style={styles.floatingButton}
-          onPress={() => router.push("/add-transactions")}
-          activeOpacity={0.85}
-        >
-          <IconSymbol name="plus" size={28} color={theme.colors.textOnPrimary} weight="bold" />
-        </TouchableOpacity>
       </ScrollView>
+
+      <ScrollAwareFab
+        ref={fabRef}
+        iconName="plus"
+        accessibilityLabel="Ajouter une transaction"
+        onPress={() => router.push("/add-transactions")}
+      />
 
       {selectedTransaction && (
         <EditTransactionModal
@@ -344,13 +353,16 @@ export default function HomeScreen() {
           onTransactionChange={fetchCategories}
         />
       )}
-    </PaperProvider>
+    </View>
   );
 }
 
 function makeStyles(theme: ReturnType<typeof useTheme>['theme']) {
   const { colors, spacing, radius, shadows } = theme;
   return StyleSheet.create({
+    root: {
+      flex: 1,
+    },
     container: {
       flex: 1,
     },
@@ -407,6 +419,34 @@ function makeStyles(theme: ReturnType<typeof useTheme>['theme']) {
       textAlign: 'center',
       marginTop: 6,
       marginBottom: spacing.lg,
+    },
+    secondaryCard: {
+      backgroundColor: colors.surfaceSoft,
+      borderRadius: radius.md,
+      marginHorizontal: spacing.xl,
+      marginTop: spacing.md,
+      padding: spacing.lg,
+      borderWidth: 1,
+      borderColor: colors.borderSoft,
+    },
+    secondaryHeader: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'baseline',
+      marginBottom: spacing.md,
+    },
+    secondaryLabel: {
+      color: colors.textTertiary,
+      fontSize: 11,
+      fontWeight: '700',
+      letterSpacing: 1.2,
+      textTransform: 'uppercase',
+    },
+    secondaryAmount: {
+      color: colors.text,
+      fontSize: 22,
+      fontWeight: '700',
+      letterSpacing: -0.5,
     },
     row: {
       flexDirection: "row",

@@ -248,7 +248,7 @@ export function CategoryDetailsModal({
               setIsEditModalVisible(false);
               setSelectedTransaction(null);
             }}
-            transaction={selectedTransaction as any}
+            transaction={selectedTransaction}
             onSuccess={handleTransactionSuccess}
           />
         </View>

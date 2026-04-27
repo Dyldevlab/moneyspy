@@ -1,14 +1,14 @@
+import { useAuth } from '@/contexts/AuthContext';
+import { getErrorMessage } from '@/lib/errors';
 import { queryKeys } from '@/lib/queryClient';
 import { SavingsGoal, SavingsGoalInput, SavingsGoalUpdate, supabase } from '@/lib/supabase';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
-async function fetchGoals(): Promise<SavingsGoal[]> {
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) throw new Error('Non authentifié');
+async function fetchGoals(userId: string): Promise<SavingsGoal[]> {
   const { data, error } = await supabase
     .from('savings_goals')
     .select('*')
-    .eq('user_id', user.id)
+    .eq('user_id', userId)
     .eq('is_archived', false)
     .order('created_at', { ascending: false });
   if (error) throw error;
@@ -17,30 +17,40 @@ async function fetchGoals(): Promise<SavingsGoal[]> {
 
 export function useSavingsGoals() {
   const queryClient = useQueryClient();
+  const { userId } = useAuth();
 
   const { data, isLoading, error, refetch } = useQuery({
-    queryKey: queryKeys.savingsGoals,
-    queryFn: fetchGoals,
+    queryKey: [...queryKeys.savingsGoals, userId ?? 'anon'] as const,
+    queryFn: () => fetchGoals(userId!),
+    enabled: !!userId,
   });
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: queryKeys.savingsGoals });
 
   const addGoal = useMutation({
     mutationFn: async (goal: SavingsGoalInput) => {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) throw new Error('Non authentifié');
-      const { error } = await supabase
+      if (!userId) throw new Error('Non authentifié');
+      const { data, error } = await supabase
         .from('savings_goals')
-        .insert([{ ...goal, user_id: user.id }]);
+        .insert([{ ...goal, user_id: userId }])
+        .select()
+        .single();
       if (error) throw error;
+      return data as SavingsGoal;
     },
     onSuccess: invalidate,
   });
 
   const updateGoal = useMutation({
     mutationFn: async ({ id, updates }: { id: string; updates: SavingsGoalUpdate }) => {
-      const { error } = await supabase.from('savings_goals').update(updates).eq('id', id);
+      const { data, error } = await supabase
+        .from('savings_goals')
+        .update(updates)
+        .eq('id', id)
+        .select()
+        .single();
       if (error) throw error;
+      return data as SavingsGoal;
     },
     onSuccess: invalidate,
   });
@@ -49,6 +59,7 @@ export function useSavingsGoals() {
     mutationFn: async (id: string) => {
       const { error } = await supabase.from('savings_goals').delete().eq('id', id);
       if (error) throw error;
+      return id;
     },
     onSuccess: invalidate,
   });
@@ -65,7 +76,7 @@ export function useSavingsGoals() {
   return {
     goals: data ?? [],
     loading: isLoading,
-    error: error ? (error as Error).message : null,
+    error: error ? getErrorMessage(error) : null,
     refresh: refetch,
     addGoal: (goal: SavingsGoalInput) => addGoal.mutateAsync(goal),
     updateGoal: (id: string, updates: SavingsGoalUpdate) =>

@@ -77,6 +77,36 @@ export type SavingsGoalInput = Omit<
 
 export type SavingsGoalUpdate = Partial<Omit<SavingsGoal, 'id' | 'user_id' | 'created_at' | 'updated_at'>>;
 
+// ========== Fixed charges & user settings ==========
+
+export type FixedCharge = {
+  id: string;
+  user_id: string;
+  title: string;
+  amount: number;
+  /** Jour du mois (1..31) où la charge est prélevée. */
+  day_of_month: number;
+  icon: string;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+};
+
+export type FixedChargeInput = Omit<FixedCharge, 'id' | 'user_id' | 'created_at' | 'updated_at'>;
+export type FixedChargeUpdate = Partial<Omit<FixedCharge, 'id' | 'user_id' | 'created_at' | 'updated_at'>>;
+
+export type UserSettings = {
+  user_id: string;
+  /** Jour du mois (1..31) où la paie tombe. Null = non configuré. */
+  payday: number | null;
+  /** Objectif d'épargne mensuel en euros (0 = pas d'objectif). */
+  monthly_savings_target: number;
+  created_at: string;
+  updated_at: string;
+};
+
+export type UserSettingsUpdate = Partial<Pick<UserSettings, 'payday' | 'monthly_savings_target'>>;
+
 // ========== Enriched Types (with relations) ==========
 
 export type TransactionWithCategory = Transaction & {

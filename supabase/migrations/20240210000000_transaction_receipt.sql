@@ -2,44 +2,63 @@
 -- MoneySpy : photo de ticket attachée à chaque transaction
 -- ============================================================
 
--- Colonne pour stocker l'URL publique du ticket (Supabase Storage)
+-- 1. Colonne pour stocker le chemin du ticket dans Supabase Storage
 ALTER TABLE transactions ADD COLUMN IF NOT EXISTS receipt_url TEXT;
 
--- Bucket Storage à créer manuellement (instructions ci-dessous)
--- ⚠️ À exécuter dans le Supabase Dashboard > Storage > New bucket :
---    - Name: receipts
---    - Public: false
---    - File size limit: 5 MB
---    - Allowed MIME types: image/jpeg, image/png, image/heic
---
--- Puis policies RLS via SQL :
---    voir l'éditeur Storage > Policies, créer les 4 policies suivantes :
+-- 2. Création (idempotente) du bucket "receipts" privé
+INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+VALUES (
+  'receipts',
+  'receipts',
+  false,
+  5 * 1024 * 1024,
+  ARRAY['image/jpeg', 'image/png', 'image/heic']
+)
+ON CONFLICT (id) DO UPDATE SET
+  public = EXCLUDED.public,
+  file_size_limit = EXCLUDED.file_size_limit,
+  allowed_mime_types = EXCLUDED.allowed_mime_types;
 
--- 🔓 Lecture : un utilisateur peut lire ses propres tickets
--- (à exécuter dans le SQL Editor APRÈS création du bucket)
-DO $$
-BEGIN
-  IF EXISTS (SELECT 1 FROM storage.buckets WHERE id = 'receipts') THEN
-    -- Policy : SELECT
-    INSERT INTO storage.policies (id, bucket_id, name, definition, command)
-    VALUES (
-      gen_random_uuid(),
-      'receipts',
-      'Users read own receipts',
-      '(bucket_id = ''receipts''::text) AND (auth.uid() = ((storage.foldername(name))[1])::uuid)',
-      'SELECT'
-    ) ON CONFLICT DO NOTHING;
-  END IF;
-END $$;
+-- 3. RLS policies sur storage.objects
+-- Convention de nommage : <user_id>/<transaction_id>.jpg
+-- Le 1er segment du path doit matcher l'auth.uid() de l'utilisateur
 
--- Note : si le DO $$ ci-dessus ne fonctionne pas (selon ta version Supabase),
--- crée les policies via l'UI Storage > receipts > Policies :
---
--- 1. SELECT : (bucket_id = 'receipts') AND (auth.uid()::text = (storage.foldername(name))[1])
--- 2. INSERT : (bucket_id = 'receipts') AND (auth.uid()::text = (storage.foldername(name))[1])
--- 3. UPDATE : (bucket_id = 'receipts') AND (auth.uid()::text = (storage.foldername(name))[1])
--- 4. DELETE : (bucket_id = 'receipts') AND (auth.uid()::text = (storage.foldername(name))[1])
---
--- Convention de nommage des fichiers : <user_id>/<transaction_id>.jpg
--- Cela permet aux policies de vérifier que l'utilisateur est bien propriétaire
--- via le 1er segment du path.
+DROP POLICY IF EXISTS "Users read own receipts" ON storage.objects;
+CREATE POLICY "Users read own receipts"
+  ON storage.objects FOR SELECT
+  TO authenticated
+  USING (
+    bucket_id = 'receipts'
+    AND (storage.foldername(name))[1] = auth.uid()::text
+  );
+
+DROP POLICY IF EXISTS "Users upload own receipts" ON storage.objects;
+CREATE POLICY "Users upload own receipts"
+  ON storage.objects FOR INSERT
+  TO authenticated
+  WITH CHECK (
+    bucket_id = 'receipts'
+    AND (storage.foldername(name))[1] = auth.uid()::text
+  );
+
+DROP POLICY IF EXISTS "Users update own receipts" ON storage.objects;
+CREATE POLICY "Users update own receipts"
+  ON storage.objects FOR UPDATE
+  TO authenticated
+  USING (
+    bucket_id = 'receipts'
+    AND (storage.foldername(name))[1] = auth.uid()::text
+  )
+  WITH CHECK (
+    bucket_id = 'receipts'
+    AND (storage.foldername(name))[1] = auth.uid()::text
+  );
+
+DROP POLICY IF EXISTS "Users delete own receipts" ON storage.objects;
+CREATE POLICY "Users delete own receipts"
+  ON storage.objects FOR DELETE
+  TO authenticated
+  USING (
+    bucket_id = 'receipts'
+    AND (storage.foldername(name))[1] = auth.uid()::text
+  );

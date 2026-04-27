@@ -1,3 +1,5 @@
+import { useAuth } from '@/contexts/AuthContext';
+import { validateAmount } from '@/lib/errors';
 import { queryKeys } from '@/lib/queryClient';
 import { uploadReceipt } from '@/lib/receiptStorage';
 import { Category, RecurringFrequency, supabase } from '@/lib/supabase';
@@ -22,15 +24,13 @@ function signedAmount(category: Category, amount: number): number {
   return category.type === 'expense' ? -Math.abs(amount) : Math.abs(amount);
 }
 
-async function getUserId(): Promise<string> {
-  const { data: { user }, error } = await supabase.auth.getUser();
-  if (error) throw error;
-  if (!user) throw new Error('Non authentifié');
-  return user.id;
-}
-
 export function useCreateTransaction() {
   const queryClient = useQueryClient();
+  const { userId } = useAuth();
+  const requireUserId = (): string => {
+    if (!userId) throw new Error('Non authentifié');
+    return userId;
+  };
 
   const invalidate = () => {
     queryClient.invalidateQueries({ queryKey: queryKeys.transactions() });
@@ -45,12 +45,13 @@ export function useCreateTransaction() {
       description,
       transactionDate,
       receiptUri,
-    }: CreateTransactionParams) => {
-      const userId = await getUserId();
+    }: CreateTransactionParams): Promise<{ receiptUploaded: boolean | null }> => {
+      validateAmount(amount);
+      const uid = requireUserId();
       const { data, error } = await supabase
         .from('transactions')
         .insert({
-          user_id: userId,
+          user_id: uid,
           category_id: category.id,
           amount: signedAmount(category, amount),
           description: description || `Transaction ${category.title}`,
@@ -60,28 +61,32 @@ export function useCreateTransaction() {
         .single();
       if (error) throw error;
 
-      // Upload optionnel du ticket : non bloquant, en best-effort
-      if (receiptUri && data?.id) {
-        const receiptUrl = await uploadReceipt(receiptUri, data.id);
-        if (receiptUrl) {
-          await supabase
-            .from('transactions')
-            .update({ receipt_url: receiptUrl })
-            .eq('id', data.id);
-        }
-      }
+      // Upload optionnel du ticket : non bloquant. On stocke le path Supabase Storage
+      // dans receipt_url (et non une URL signée) car les URL signées expirent.
+      // L'URL est régénérée à l'affichage via resolveReceiptSignedUrl.
+      if (!receiptUri || !data?.id) return { receiptUploaded: null };
+
+      const receiptPath = await uploadReceipt(receiptUri, data.id, uid);
+      if (!receiptPath) return { receiptUploaded: false };
+
+      const { error: updateError } = await supabase
+        .from('transactions')
+        .update({ receipt_url: receiptPath })
+        .eq('id', data.id);
+      return { receiptUploaded: !updateError };
     },
     onSuccess: invalidate,
   });
 
   const createRecurring = useMutation({
     mutationFn: async ({ category, amount, description, frequency }: CreateRecurringParams) => {
-      const userId = await getUserId();
+      validateAmount(amount);
+      const uid = requireUserId();
       const now = new Date().toISOString();
       const { error } = await supabase
         .from('recurring_transactions')
         .insert({
-          user_id: userId,
+          user_id: uid,
           category_id: category.id,
           amount: signedAmount(category, amount),
           description: description || `Transaction ${category.title}`,

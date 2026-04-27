@@ -1,3 +1,4 @@
+import { BackgroundParticles } from '@/components/BackgroundParticles';
 import { useTheme } from '@/contexts/ThemeContext';
 import { LinearGradient } from 'expo-linear-gradient';
 import React, { useEffect, useRef } from 'react';
@@ -42,6 +43,7 @@ export function Screen({ children, style, withGradient = true }: Props) {
       <Animated.View style={[StyleSheet.absoluteFillObject, { opacity: fade }]}>
         <LinearGradient colors={theme.gradient} style={StyleSheet.absoluteFillObject} />
       </Animated.View>
+      <BackgroundParticles />
       <View style={styles.flex}>{children}</View>
     </View>
   );

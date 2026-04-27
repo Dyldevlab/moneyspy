@@ -3,7 +3,7 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { SymbolView, SymbolViewProps, SymbolWeight } from 'expo-symbols';
 import { ComponentProps } from 'react';
-import { OpaqueColorValue, Platform } from 'react-native';
+import { OpaqueColorValue, Platform, StyleProp, TextStyle, ViewStyle } from 'react-native';
 
 type IconMapping = Record<SymbolViewProps['name'], ComponentProps<typeof MaterialIcons>['name']>;
 type IconSymbolName = keyof typeof MAPPING;
@@ -50,13 +50,18 @@ const MAPPING = {
   'chevron.left.forwardslash.chevron.right': 'code',
   'person.fill': 'person',
   'person.circle.fill': 'account-circle',
+  'arrow.right': 'arrow-forward',
   'arrow.right.square': 'logout',
   'arrow.up.arrow.down': 'swap-vert',
   'square.and.arrow.up': 'ios-share',
   'doc.text': 'description',
   'doc.on.doc': 'content-copy',
+  'doc.viewfinder': 'document-scanner',
+  'qrcode.viewfinder': 'qr-code-scanner',
+  'camera.fill': 'photo-camera',
   'arrow.clockwise': 'refresh',
   'bell.fill': 'notifications',
+  'sparkles': 'auto-awesome',
   'sun.max.fill': 'light-mode',
   'moon.fill': 'dark-mode',
   'lock.fill': 'lock',
@@ -78,7 +83,7 @@ export function IconSymbol({
   name: IconSymbolName;
   size?: number;
   color: string | OpaqueColorValue;
-  style?: any;
+  style?: StyleProp<ViewStyle | TextStyle>;
   weight?: SymbolWeight;
 }) {
   if (Platform.OS === 'ios') {
@@ -88,10 +93,17 @@ export function IconSymbol({
         size={size}
         tintColor={color}
         weight={weight}
-        style={style}
+        style={style as StyleProp<ViewStyle>}
       />
     );
   }
 
-  return <MaterialIcons color={color} size={size} name={MAPPING[name]} style={style} />;
+  return (
+    <MaterialIcons
+      color={color}
+      size={size}
+      name={MAPPING[name]}
+      style={style as StyleProp<TextStyle>}
+    />
+  );
 }

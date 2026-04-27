@@ -82,25 +82,67 @@ function parseAmount(text: string): number | null {
   return max > 0 ? max : null;
 }
 
-const DATE_REGEX = /\b(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{2,4})\b/;
+// Patterns supportés :
+//   ISO       : 2024-12-31 ou 2024/12/31
+//   FR/EU     : 31/12/2024, 31-12-24, 31.12.24, 1/1/24
+//   US        : 12/31/2024 (détecté quand le 1er nombre > 12)
+const DATE_REGEX_ISO = /\b(\d{4})[/\-.](\d{1,2})[/\-.](\d{1,2})\b/;
+const DATE_REGEX_DMY = /\b(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{2,4})\b/g;
+
+function isValidDateParts(day: number, month0: number, year: number): boolean {
+  if (day < 1 || day > 31) return false;
+  if (month0 < 0 || month0 > 11) return false;
+  if (year < 2000 || year > 2100) return false;
+  // Vérifie l'existence réelle (ex. 31/02 invalide)
+  const d = new Date(year, month0, day);
+  return d.getDate() === day && d.getMonth() === month0 && d.getFullYear() === year;
+}
 
 function parseDate(text: string): Date | null {
-  const match = text.match(DATE_REGEX);
-  if (!match) return null;
+  const candidates: Date[] = [];
 
-  const day = parseInt(match[1], 10);
-  const month = parseInt(match[2], 10) - 1;
-  let year = parseInt(match[3], 10);
-  if (year < 100) year += 2000;
+  // ISO d'abord (YYYY-MM-DD), peu ambigu
+  const iso = text.match(DATE_REGEX_ISO);
+  if (iso) {
+    const year = parseInt(iso[1], 10);
+    const month0 = parseInt(iso[2], 10) - 1;
+    const day = parseInt(iso[3], 10);
+    if (isValidDateParts(day, month0, year)) {
+      candidates.push(new Date(year, month0, day));
+    }
+  }
 
-  if (day < 1 || day > 31) return null;
-  if (month < 0 || month > 11) return null;
-  if (year < 2000 || year > 2100) return null;
+  // DD/MM/YY ou MM/DD/YY : on tente DD/MM d'abord (contexte FR),
+  // sinon MM/DD si le 1er nombre est > 12.
+  for (const m of text.matchAll(DATE_REGEX_DMY)) {
+    const a = parseInt(m[1], 10);
+    const b = parseInt(m[2], 10);
+    let year = parseInt(m[3], 10);
+    if (year < 100) year += 2000;
 
-  const date = new Date(year, month, day);
-  // Pas dans le futur
-  if (date > new Date()) return null;
-  return date;
+    let day: number;
+    let month0: number;
+    if (a > 12 && b <= 12) {
+      day = a;
+      month0 = b - 1;
+    } else if (b > 12 && a <= 12) {
+      day = b;
+      month0 = a - 1;
+    } else {
+      // Ambigu : on suit la convention FR
+      day = a;
+      month0 = b - 1;
+    }
+
+    if (isValidDateParts(day, month0, year)) {
+      candidates.push(new Date(year, month0, day));
+    }
+  }
+
+  const now = new Date();
+  // On prend la date la plus récente non future (la date d'achat est généralement la plus récente)
+  const valid = candidates.filter((d) => d <= now).sort((a, b) => b.getTime() - a.getTime());
+  return valid[0] ?? null;
 }
 
 function parseMerchant(text: string): string | null {

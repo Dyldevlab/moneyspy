@@ -9,6 +9,7 @@ import { useToast } from '@/contexts/ToastContext';
 import { useCategories } from '@/hooks/useCategories';
 import { useRecurringTransactions } from '@/hooks/useRecurringTransactions';
 import { useTransactions } from '@/hooks/useTransactions';
+import { getErrorMessage } from '@/lib/errors';
 import { haptic } from '@/lib/haptics';
 import { supabase } from '@/lib/supabase';
 import { exportTransactionsToCSV, exportTransactionsToJSON } from '@/utils/exportTransactions';
@@ -57,9 +58,9 @@ export default function SettingsScreen() {
       await exportTransactionsToCSV(enrichedTransactions);
       haptic.success();
       toast.success('Export CSV partagé');
-    } catch (error: any) {
+    } catch (error: unknown) {
       haptic.error();
-      toast.error(error.message);
+      toast.error(getErrorMessage(error));
     }
   };
 
@@ -68,9 +69,9 @@ export default function SettingsScreen() {
       await exportTransactionsToJSON(transactions);
       haptic.success();
       toast.success('Export JSON partagé');
-    } catch (error: any) {
+    } catch (error: unknown) {
       haptic.error();
-      toast.error(error.message);
+      toast.error(getErrorMessage(error));
     }
   };
 
@@ -144,6 +145,42 @@ export default function SettingsScreen() {
           </View>
         </View>
       </View>
+
+      <Section title="Budget quotidien" theme={theme}>
+        <TouchableOpacity
+          style={styles.actionButton}
+          onPress={() => router.push('/budget-setup')}
+          activeOpacity={0.7}
+        >
+          <View style={[styles.iconBubble, { backgroundColor: theme.colors.primarySoft }]}>
+            <IconSymbol name="sparkles" size={18} color={theme.colors.primary} />
+          </View>
+          <View style={styles.actionContent}>
+            <Text style={styles.actionTitle}>Paie & charges fixes</Text>
+            <Text style={styles.actionDescription}>
+              Jour de paie, loyer, abos… pour calculer ton budget quotidien
+            </Text>
+          </View>
+          <IconSymbol name="chevron.right" size={16} color={theme.colors.textTertiary} />
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={styles.actionButton}
+          onPress={() => router.push('/weekly-recap')}
+          activeOpacity={0.7}
+        >
+          <View style={[styles.iconBubble, { backgroundColor: theme.colors.primarySoft }]}>
+            <IconSymbol name="chart.bar.fill" size={18} color={theme.colors.primary} />
+          </View>
+          <View style={styles.actionContent}>
+            <Text style={styles.actionTitle}>Récap de la semaine</Text>
+            <Text style={styles.actionDescription}>
+              Top catégories, dépenses, comparaison vs semaine précédente
+            </Text>
+          </View>
+          <IconSymbol name="chevron.right" size={16} color={theme.colors.textTertiary} />
+        </TouchableOpacity>
+      </Section>
 
       <Section title="Apparence" theme={theme}>
         <View style={styles.row}>

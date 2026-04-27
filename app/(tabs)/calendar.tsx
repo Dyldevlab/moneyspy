@@ -7,6 +7,7 @@ import { useCategories } from '@/hooks/useCategories';
 import { useTransactions } from '@/hooks/useTransactions';
 import { haptic } from '@/lib/haptics';
 import type { Transaction } from '@/lib/supabase';
+import { startOfDay } from '@/utils/date';
 import { router } from 'expo-router';
 import React, { useMemo, useState } from 'react';
 import {
@@ -23,10 +24,6 @@ type EnrichedTx = Transaction & { category?: ReturnType<typeof useCategories>['c
 
 const SCREEN_WIDTH = Dimensions.get('window').width;
 const WEEKDAYS = ['L', 'M', 'M', 'J', 'V', 'S', 'D'];
-
-function startOfDay(d: Date) {
-  return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-}
 
 function buildMonthGrid(year: number, month: number): (Date | null)[] {
   const firstDay = new Date(year, month, 1);
@@ -79,6 +76,18 @@ export default function CalendarScreen() {
   }, [enriched]);
 
   const grid = useMemo(() => buildMonthGrid(cursor.getFullYear(), cursor.getMonth()), [cursor]);
+
+  // Pour la heatmap : le max des dépenses du mois courant sert de référence
+  // pour normaliser l'intensité de couleur de chaque cellule.
+  const monthMaxExpenses = useMemo(() => {
+    let max = 0;
+    for (const cell of grid) {
+      if (!cell) continue;
+      const totals = dayTotals.get(startOfDay(cell));
+      if (totals && totals.expenses > max) max = totals.expenses;
+    }
+    return max;
+  }, [grid, dayTotals]);
 
   const monthTotals = useMemo(() => {
     let income = 0;
@@ -231,14 +240,20 @@ export default function CalendarScreen() {
             const isSelected = ts === selectedDay;
             const isFuture = ts > today;
 
+            // Intensité de la heatmap : 0 → 0.55 selon ratio dépenses / max du mois.
+            // Easing en racine carrée pour mieux distinguer les petits jours.
+            let heatOpacity = 0;
+            if (totals && totals.expenses > 0 && monthMaxExpenses > 0) {
+              const ratio = totals.expenses / monthMaxExpenses;
+              heatOpacity = 0.12 + Math.sqrt(ratio) * 0.43;
+            }
+            const heatColor = `rgba(239, 68, 68, ${heatOpacity})`;
+            const showIncomeDot = !!totals && totals.income > 0 && totals.expenses === 0;
+
             return (
               <TouchableOpacity
                 key={i}
-                style={[
-                  styles.dayCell,
-                  isSelected && styles.dayCellSelected,
-                  isToday && !isSelected && styles.dayCellToday,
-                ]}
+                style={styles.dayCell}
                 onPress={() => {
                   haptic.selection();
                   setSelectedDay(ts);
@@ -246,6 +261,21 @@ export default function CalendarScreen() {
                 disabled={isFuture}
                 activeOpacity={0.7}
               >
+                {/* Fond heatmap : couche colorée derrière le numéro */}
+                {heatOpacity > 0 && !isSelected && (
+                  <View
+                    style={[
+                      StyleSheet.absoluteFillObject,
+                      styles.heatLayer,
+                      { backgroundColor: heatColor },
+                    ]}
+                  />
+                )}
+                {/* Aujourd'hui : ring discret au lieu de remplir */}
+                {isToday && !isSelected && <View style={[StyleSheet.absoluteFillObject, styles.todayRing]} />}
+                {/* Sélectionné : remplissage primary par-dessus tout */}
+                {isSelected && <View style={[StyleSheet.absoluteFillObject, styles.dayCellSelected]} />}
+
                 <Text
                   style={[
                     styles.dayNumber,
@@ -255,24 +285,34 @@ export default function CalendarScreen() {
                 >
                   {date.getDate()}
                 </Text>
-                {totals && (
-                  <View style={styles.dotsRow}>
-                    {totals.income > 0 && (
-                      <View
-                        style={[styles.dot, { backgroundColor: theme.colors.success }]}
-                      />
-                    )}
-                    {totals.expenses > 0 && (
-                      <View
-                        style={[styles.dot, { backgroundColor: theme.colors.danger }]}
-                      />
-                    )}
-                  </View>
+                {showIncomeDot && (
+                  <View
+                    style={[
+                      styles.incomeDot,
+                      { backgroundColor: theme.colors.success },
+                    ]}
+                  />
                 )}
               </TouchableOpacity>
             );
           })}
         </View>
+
+        {/* Légende de la heatmap */}
+        {monthMaxExpenses > 0 && (
+          <View style={styles.legendRow}>
+            <Text style={styles.legendText}>Moins</Text>
+            <View style={styles.legendScale}>
+              {[0.12, 0.25, 0.38, 0.51].map((op, idx) => (
+                <View
+                  key={idx}
+                  style={[styles.legendCell, { backgroundColor: `rgba(239, 68, 68, ${op})` }]}
+                />
+              ))}
+            </View>
+            <Text style={styles.legendText}>Plus</Text>
+          </View>
+        )}
       </View>
 
       <View style={styles.daySection}>
@@ -334,7 +374,7 @@ export default function CalendarScreen() {
       <EditTransactionModal
         visible={!!editingTx}
         onClose={() => setEditingTx(null)}
-        transaction={editingTx as any}
+        transaction={editingTx}
         onSuccess={fetchTransactions}
       />
     </ScrollView>
@@ -463,27 +503,53 @@ function makeStyles(theme: Theme) {
       justifyContent: 'center',
       alignItems: 'center',
       borderRadius: radius.sm,
+      overflow: 'hidden',
+    },
+    heatLayer: {
+      borderRadius: radius.sm,
     },
     dayCellSelected: {
       backgroundColor: colors.primary,
+      borderRadius: radius.sm,
     },
-    dayCellToday: {
-      backgroundColor: colors.primarySoft,
+    todayRing: {
+      borderRadius: radius.sm,
+      borderWidth: 1,
+      borderColor: colors.primary,
     },
     dayNumber: {
       color: colors.text,
       fontSize: 13,
       fontWeight: '600',
     },
-    dotsRow: {
+    incomeDot: {
+      position: 'absolute',
+      top: 4,
+      right: 4,
+      width: 5,
+      height: 5,
+      borderRadius: radius.full,
+    },
+    legendRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'flex-end',
+      gap: spacing.sm,
+      marginTop: spacing.md,
+    },
+    legendText: {
+      color: colors.textTertiary,
+      fontSize: 10,
+      fontWeight: '600',
+    },
+    legendScale: {
       flexDirection: 'row',
       gap: 2,
-      marginTop: 2,
     },
-    dot: {
-      width: 4,
-      height: 4,
-      borderRadius: radius.full,
+    legendCell: {
+      width: 12,
+      height: 12,
+      borderRadius: 3,
     },
     daySection: {
       marginTop: spacing.xl,

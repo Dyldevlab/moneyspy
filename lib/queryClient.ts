@@ -18,9 +18,15 @@ export const queryClient = new QueryClient({
 
 export const queryKeys = {
   categories: ['categories'] as const,
+  categoriesRaw: ['categories', 'raw'] as const,
   transactions: (categoryId?: string) =>
     categoryId ? (['transactions', categoryId] as const) : (['transactions'] as const),
   recurringTransactions: ['recurringTransactions'] as const,
   savingsGoals: ['savingsGoals'] as const,
   templates: ['templates'] as const,
+  fixedCharges: ['fixedCharges'] as const,
+  userSettings: ['userSettings'] as const,
+  dailyBudget: ['dailyBudget'] as const,
 };
+
+export const TRANSACTIONS_PAGE_SIZE = 100;

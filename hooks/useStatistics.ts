@@ -1,3 +1,5 @@
+import { useAuth } from '@/contexts/AuthContext';
+import { getErrorMessage } from '@/lib/errors';
 import { queryKeys } from '@/lib/queryClient';
 import {
   BudgetAlert,
@@ -47,50 +49,49 @@ function getDateRangeFilter(range: DateRange): Date | null {
   }
 }
 
-async function fetchTransactionsFromDB(): Promise<Transaction[]> {
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) throw new Error('Non authentifié');
+async function fetchTransactionsFromDB(userId: string): Promise<Transaction[]> {
   const { data, error } = await supabase
     .from('transactions')
     .select('*')
-    .eq('user_id', user.id)
+    .eq('user_id', userId)
     .order('transaction_date', { ascending: false });
   if (error) throw error;
   return data || [];
 }
 
-async function fetchCategoriesFromDB(): Promise<Category[]> {
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) throw new Error('Non authentifié');
+async function fetchCategoriesFromDB(userId: string): Promise<Category[]> {
   const { data, error } = await supabase
     .from('categories')
     .select('*')
-    .eq('user_id', user.id);
+    .eq('user_id', userId);
   if (error) throw error;
   return data || [];
 }
 
 export function useStatistics(): Statistics {
   const queryClient = useQueryClient();
+  const { userId } = useAuth();
   const [dateRange, setDateRange] = useState<DateRange>('month');
 
   const transactionsQuery = useQuery({
-    queryKey: queryKeys.transactions(),
-    queryFn: fetchTransactionsFromDB,
+    queryKey: [...queryKeys.transactions(), userId ?? 'anon'] as const,
+    queryFn: () => fetchTransactionsFromDB(userId!),
+    enabled: !!userId,
   });
 
   const categoriesQuery = useQuery({
-    queryKey: ['categories', 'raw'],
-    queryFn: fetchCategoriesFromDB,
+    queryKey: [...queryKeys.categoriesRaw, userId ?? 'anon'] as const,
+    queryFn: () => fetchCategoriesFromDB(userId!),
+    enabled: !!userId,
   });
 
   const transactions = transactionsQuery.data ?? [];
   const categories = categoriesQuery.data ?? [];
   const loading = transactionsQuery.isLoading || categoriesQuery.isLoading;
   const error = transactionsQuery.error
-    ? (transactionsQuery.error as Error).message
+    ? getErrorMessage(transactionsQuery.error)
     : categoriesQuery.error
-    ? (categoriesQuery.error as Error).message
+    ? getErrorMessage(categoriesQuery.error)
     : null;
 
   const filteredTransactions = useMemo(() => {
@@ -226,7 +227,7 @@ export function useStatistics(): Statistics {
   const refresh = async () => {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: queryKeys.transactions() }),
-      queryClient.invalidateQueries({ queryKey: ['categories', 'raw'] }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.categoriesRaw }),
     ]);
   };
 

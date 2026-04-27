@@ -5,7 +5,11 @@ import { Platform } from 'react-native';
 const NOTIFS_ENABLED_KEY = '@moneyspy_notifs_enabled';
 const RECAP_HOUR_KEY = '@moneyspy_recap_hour';
 const RECAP_DAY_KEY = '@moneyspy_recap_day';
+const DAILY_BRIEF_ENABLED_KEY = '@moneyspy_daily_brief_enabled';
+const DAILY_BRIEF_HOUR_KEY = '@moneyspy_daily_brief_hour';
+const DAILY_BRIEF_MINUTE_KEY = '@moneyspy_daily_brief_minute';
 const WEEKLY_RECAP_ID = 'weekly-recap';
+const DAILY_BRIEF_ID = 'daily-brief';
 
 // Setup global pour afficher les notifs même quand l'app est foreground
 Notifications.setNotificationHandler({
@@ -39,20 +43,33 @@ export type NotifsPreferences = {
   enabled: boolean;
   /** 1 = lundi, 7 = dimanche (ISO weekday) */
   recapDay: number;
-  /** Heure 0-23 */
+  /** Heure 0-23 du récap hebdo */
   recapHour: number;
+  /** Brief quotidien activé */
+  dailyBriefEnabled: boolean;
+  /** Heure 0-23 du brief quotidien */
+  dailyBriefHour: number;
+  /** Minute 0-59 du brief quotidien */
+  dailyBriefMinute: number;
 };
 
 export async function getNotifsPreferences(): Promise<NotifsPreferences> {
-  const [enabledRaw, hourRaw, dayRaw] = await Promise.all([
-    AsyncStorage.getItem(NOTIFS_ENABLED_KEY),
-    AsyncStorage.getItem(RECAP_HOUR_KEY),
-    AsyncStorage.getItem(RECAP_DAY_KEY),
-  ]);
+  const [enabledRaw, hourRaw, dayRaw, briefEnabledRaw, briefHourRaw, briefMinuteRaw] =
+    await Promise.all([
+      AsyncStorage.getItem(NOTIFS_ENABLED_KEY),
+      AsyncStorage.getItem(RECAP_HOUR_KEY),
+      AsyncStorage.getItem(RECAP_DAY_KEY),
+      AsyncStorage.getItem(DAILY_BRIEF_ENABLED_KEY),
+      AsyncStorage.getItem(DAILY_BRIEF_HOUR_KEY),
+      AsyncStorage.getItem(DAILY_BRIEF_MINUTE_KEY),
+    ]);
   return {
     enabled: enabledRaw === null ? true : enabledRaw === 'true',
     recapHour: hourRaw === null ? 9 : parseInt(hourRaw, 10),
     recapDay: dayRaw === null ? 1 : parseInt(dayRaw, 10),
+    dailyBriefEnabled: briefEnabledRaw === null ? true : briefEnabledRaw === 'true',
+    dailyBriefHour: briefHourRaw === null ? 8 : parseInt(briefHourRaw, 10),
+    dailyBriefMinute: briefMinuteRaw === null ? 30 : parseInt(briefMinuteRaw, 10),
   };
 }
 
@@ -65,6 +82,15 @@ export async function setNotifsPreferences(prefs: Partial<NotifsPreferences>): P
   }
   if (prefs.recapDay !== undefined) {
     await AsyncStorage.setItem(RECAP_DAY_KEY, String(prefs.recapDay));
+  }
+  if (prefs.dailyBriefEnabled !== undefined) {
+    await AsyncStorage.setItem(DAILY_BRIEF_ENABLED_KEY, String(prefs.dailyBriefEnabled));
+  }
+  if (prefs.dailyBriefHour !== undefined) {
+    await AsyncStorage.setItem(DAILY_BRIEF_HOUR_KEY, String(prefs.dailyBriefHour));
+  }
+  if (prefs.dailyBriefMinute !== undefined) {
+    await AsyncStorage.setItem(DAILY_BRIEF_MINUTE_KEY, String(prefs.dailyBriefMinute));
   }
 }
 
@@ -101,6 +127,61 @@ export async function scheduleWeeklyRecap(
       weekday: prefs.recapDay,
       hour: prefs.recapHour,
       minute: 0,
+    },
+  });
+}
+
+/**
+ * Programme la notif quotidienne du matin avec le brief budget. Annule la précédente.
+ * Si la pref daily brief est désactivée ou que les notifs sont off, ne fait rien
+ * (et annule toute notif daily-brief existante).
+ *
+ * @param remainingToday  Reste à dépenser aujourd'hui (€). Si null, la notif est plus générique.
+ * @param daysUntilPayday Nombre de jours avant la prochaine paie (≥ 1).
+ * @param spentYesterday  Total dépensé hier (€). Si > 0, ajouté au corps de la notif.
+ */
+export async function scheduleDailyBrief({
+  remainingToday,
+  daysUntilPayday,
+  spentYesterday,
+}: {
+  remainingToday: number | null;
+  daysUntilPayday: number | null;
+  spentYesterday: number;
+}): Promise<void> {
+  // Toujours annuler l'ancienne — qu'on la replanifie ou pas
+  await Notifications.cancelScheduledNotificationAsync(DAILY_BRIEF_ID).catch(() => {});
+
+  const prefs = await getNotifsPreferences();
+  if (!prefs.enabled || !prefs.dailyBriefEnabled) return;
+
+  let title = 'Bonjour 👋';
+  let body = 'Ouvre l’app pour voir ton budget du jour.';
+
+  if (remainingToday !== null && daysUntilPayday !== null) {
+    const remaining = Math.round(remainingToday);
+    if (remaining < 0) {
+      title = `Budget dépassé de ${Math.abs(remaining)}€ 🚨`;
+    } else if (remaining === 0) {
+      title = `Aujourd’hui : 0€ dispo`;
+    } else {
+      title = `Aujourd’hui : ${remaining}€ dispos 💸`;
+    }
+
+    const dayLabel = daysUntilPayday > 1 ? `${daysUntilPayday} jours` : `${daysUntilPayday} jour`;
+    body = `Paie dans ${dayLabel}.`;
+    if (spentYesterday > 0) {
+      body += ` Hier tu as dépensé ${Math.round(spentYesterday)}€.`;
+    }
+  }
+
+  await Notifications.scheduleNotificationAsync({
+    identifier: DAILY_BRIEF_ID,
+    content: { title, body, sound: true },
+    trigger: {
+      type: Notifications.SchedulableTriggerInputTypes.DAILY,
+      hour: prefs.dailyBriefHour,
+      minute: prefs.dailyBriefMinute,
     },
   });
 }

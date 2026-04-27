@@ -1,3 +1,4 @@
+import { useAuth } from '@/contexts/AuthContext';
 import { handleSupabaseError, logError } from '@/lib/errors';
 import { queryKeys } from '@/lib/queryClient';
 import { Category, CategoryInput, CategoryUpdate, supabase } from '@/lib/supabase';
@@ -7,10 +8,7 @@ type CategoryWithTransactionsData = Omit<Category, 'spent'> & {
   transactions: Array<{ amount: number }>;
 };
 
-async function fetchCategoriesFromDB(): Promise<Category[]> {
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) throw new Error('Non authentifié');
-
+async function fetchCategoriesFromDB(userId: string): Promise<Category[]> {
   const { data, error } = await supabase
     .from('categories')
     .select(`
@@ -25,7 +23,7 @@ async function fetchCategoriesFromDB(): Promise<Category[]> {
       updated_at,
       transactions(amount)
     `)
-    .eq('user_id', user.id)
+    .eq('user_id', userId)
     .order('created_at', { ascending: true });
 
   if (error) throw error;
@@ -46,10 +44,12 @@ async function fetchCategoriesFromDB(): Promise<Category[]> {
 
 export function useCategories() {
   const queryClient = useQueryClient();
+  const { userId } = useAuth();
 
   const { data, isLoading, error, refetch } = useQuery({
-    queryKey: queryKeys.categories,
-    queryFn: fetchCategoriesFromDB,
+    queryKey: [...queryKeys.categories, userId ?? 'anon'] as const,
+    queryFn: () => fetchCategoriesFromDB(userId!),
+    enabled: !!userId,
   });
 
   const invalidate = () => {
@@ -59,15 +59,14 @@ export function useCategories() {
 
   const addMutation = useMutation({
     mutationFn: async (category: CategoryInput) => {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) throw new Error('Non authentifié');
+      if (!userId) throw new Error('Non authentifié');
       const { data, error } = await supabase
         .from('categories')
-        .insert([{ ...category, user_id: user.id }])
+        .insert([{ ...category, user_id: userId }])
         .select()
         .single();
       if (error) throw error;
-      return data;
+      return data as Category;
     },
     onSuccess: invalidate,
     onError: (err) => logError(handleSupabaseError(err), 'useCategories.addCategory'),
@@ -75,8 +74,14 @@ export function useCategories() {
 
   const updateMutation = useMutation({
     mutationFn: async ({ id, updates }: { id: string; updates: CategoryUpdate }) => {
-      const { error } = await supabase.from('categories').update(updates).eq('id', id);
+      const { data, error } = await supabase
+        .from('categories')
+        .update(updates)
+        .eq('id', id)
+        .select()
+        .single();
       if (error) throw error;
+      return data as Category;
     },
     onSuccess: invalidate,
     onError: (err) => logError(handleSupabaseError(err), 'useCategories.updateCategory'),
@@ -86,6 +91,7 @@ export function useCategories() {
     mutationFn: async (id: string) => {
       const { error } = await supabase.from('categories').delete().eq('id', id);
       if (error) throw error;
+      return id;
     },
     onSuccess: invalidate,
     onError: (err) => logError(handleSupabaseError(err), 'useCategories.deleteCategory'),

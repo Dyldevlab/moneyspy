@@ -3,6 +3,7 @@ import { IconSymbol } from '@/components/ui/icon-symbol';
 import { useTheme } from '@/contexts/ThemeContext';
 import { useToast } from '@/contexts/ToastContext';
 import { useCategories } from '@/hooks/useCategories';
+import { getErrorMessage } from '@/lib/errors';
 import { haptic } from '@/lib/haptics';
 import { RecurringFrequency, RecurringTransaction } from '@/lib/supabase';
 import React, { useMemo, useState } from 'react';
@@ -98,9 +99,9 @@ export function RecurringTransactionModal({
       haptic.success();
       toast.success('Transaction récurrente créée');
       onClose();
-    } catch (error: any) {
+    } catch (error: unknown) {
       haptic.error();
-      toast.error(error.message || 'Erreur inconnue');
+      toast.error(getErrorMessage(error));
     } finally {
       setLoading(false);
     }

@@ -1,5 +1,6 @@
 import { IconSymbol } from '@/components/ui/icon-symbol';
 import { useTheme } from '@/contexts/ThemeContext';
+import { startOfDay } from '@/utils/date';
 import * as React from 'react';
 import { Animated, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { RectButton, Swipeable } from 'react-native-gesture-handler';
@@ -10,7 +11,7 @@ interface Category {
   color?: string;
 }
 
-type TransactionItem = {
+export type TransactionItem = {
   id: string;
   description?: string;
   amount: number;
@@ -18,15 +19,11 @@ type TransactionItem = {
   category?: Category;
 };
 
-type Props = {
-  items: TransactionItem[];
-  onTransactionPress?: (transaction: TransactionItem) => void;
-  onDelete?: (transaction: TransactionItem) => void;
+type Props<T extends TransactionItem = TransactionItem> = {
+  items: T[];
+  onTransactionPress?: (transaction: T) => void;
+  onDelete?: (transaction: T) => void;
 };
-
-function startOfDay(d: Date) {
-  return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-}
 
 function formatGroupLabel(timestamp: number): string {
   const today = startOfDay(new Date());
@@ -40,12 +37,16 @@ function formatGroupLabel(timestamp: number): string {
   });
 }
 
-const MyDataTable: React.FC<Props> = ({ items, onTransactionPress, onDelete }) => {
+function MyDataTable<T extends TransactionItem = TransactionItem>({
+  items,
+  onTransactionPress,
+  onDelete,
+}: Props<T>) {
   const { theme } = useTheme();
   const styles = React.useMemo(() => makeStyles(theme), [theme]);
 
   const groups = React.useMemo(() => {
-    const map = new Map<number, TransactionItem[]>();
+    const map = new Map<number, T[]>();
     for (const item of items) {
       const ts = startOfDay(new Date(item.transaction_date));
       if (!map.has(ts)) map.set(ts, []);
@@ -95,7 +96,7 @@ const MyDataTable: React.FC<Props> = ({ items, onTransactionPress, onDelete }) =
       })}
     </View>
   );
-};
+}
 
 type RowProps = {
   item: TransactionItem;
@@ -112,7 +113,10 @@ function TransactionRow({ item, isLast, theme, styles, onPress, onDelete }: RowP
   const description = item.description?.replace(' (Récurrent)', '') || 'Sans description';
   const isRecurrent = item.description?.includes('(Récurrent)');
 
-  const renderRightActions = (_progress: any, dragX: any) => {
+  const renderRightActions = (
+    _progress: Animated.AnimatedInterpolation<number>,
+    dragX: Animated.AnimatedInterpolation<number>
+  ) => {
     return (
       <DeleteAction
         dragX={dragX}

@@ -2,12 +2,17 @@ import { IconSymbol } from '@/components/ui/icon-symbol';
 import { useTheme } from '@/contexts/ThemeContext';
 import { useToast } from '@/contexts/ToastContext';
 import { haptic } from '@/lib/haptics';
-import { supabase } from '@/lib/supabase';
+import { queryKeys } from '@/lib/queryClient';
+import { supabase, Transaction } from '@/lib/supabase';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
+  Pressable,
   StyleSheet,
   Text,
   TextInput,
@@ -15,16 +20,18 @@ import {
   View,
 } from 'react-native';
 
+type EditableTransaction = Pick<
+  Transaction,
+  'id' | 'description' | 'amount' | 'category_id'
+> & {
+  created_at?: string;
+  transaction_date?: string;
+};
+
 interface EditTransactionModalProps {
   visible: boolean;
   onClose: () => void;
-  transaction: {
-    id: string;
-    description: string;
-    amount: number;
-    created_at: string;
-    category_id: string;
-  } | null;
+  transaction: EditableTransaction | null;
   onSuccess?: () => void;
 }
 
@@ -37,20 +44,79 @@ export function EditTransactionModal({
   const { theme } = useTheme();
   const styles = useMemo(() => makeStyles(theme), [theme]);
   const toast = useToast();
+  const queryClient = useQueryClient();
 
   const [description, setDescription] = useState('');
   const [amount, setAmount] = useState('');
-  const [loading, setLoading] = useState(false);
+
+  // Met à jour optimistiquement toutes les listes de transactions en cache.
+  const patchTransactionInCache = (id: string, patch: Partial<Transaction> | null) => {
+    queryClient.setQueriesData<Transaction[]>(
+      { queryKey: queryKeys.transactions() },
+      (old) => {
+        if (!old) return old;
+        if (patch === null) return old.filter((t) => t.id !== id);
+        return old.map((t) => (t.id === id ? { ...t, ...patch } : t));
+      }
+    );
+  };
+
+  // Le total dépensé par catégorie est calculé à partir des transactions :
+  // toute mutation impacte les agrégats côté useCategories / useStatistics.
+  const invalidateAggregates = () => {
+    queryClient.invalidateQueries({ queryKey: queryKeys.categories });
+    queryClient.invalidateQueries({ queryKey: queryKeys.categoriesRaw });
+  };
 
   useEffect(() => {
     if (transaction) {
       setDescription(transaction.description || '');
-      setAmount(Math.abs(transaction.amount).toString());
+      setAmount(Math.abs(transaction.amount ?? 0).toString());
     }
   }, [transaction]);
 
-  const handleSave = async () => {
-    if (!transaction) return;
+  const updateMutation = useMutation({
+    mutationFn: async (vars: { id: string; description: string; amount: number }) => {
+      const { error } = await supabase
+        .from('transactions')
+        .update({ description: vars.description, amount: vars.amount })
+        .eq('id', vars.id);
+      if (error) throw error;
+    },
+    onSuccess: () => {
+      invalidateAggregates();
+      toast.success('Transaction modifiée');
+    },
+    onError: () => {
+      // Rollback : on invalide pour resynchroniser depuis la DB
+      queryClient.invalidateQueries({ queryKey: queryKeys.transactions() });
+      invalidateAggregates();
+      haptic.error();
+      toast.error('Impossible de modifier la transaction');
+    },
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: async (id: string) => {
+      const { error } = await supabase.from('transactions').delete().eq('id', id);
+      if (error) throw error;
+    },
+    onSuccess: () => {
+      invalidateAggregates();
+      toast.success('Transaction supprimée');
+    },
+    onError: () => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.transactions() });
+      invalidateAggregates();
+      haptic.error();
+      toast.error('Impossible de supprimer la transaction');
+    },
+  });
+
+  const isBusy = updateMutation.isPending || deleteMutation.isPending;
+
+  const handleSave = () => {
+    if (!transaction || isBusy) return;
 
     if (!description.trim() || !amount) {
       haptic.warning();
@@ -65,30 +131,22 @@ export function EditTransactionModal({
       return;
     }
 
-    try {
-      setLoading(true);
-      const { error } = await supabase
-        .from('transactions')
-        .update({
-          description: description.trim(),
-          amount: transaction.amount < 0 ? -amountNumber : amountNumber,
-        })
-        .eq('id', transaction.id);
+    const id = transaction.id;
+    const newDescription = description.trim();
+    const currentAmount = transaction.amount ?? 0;
+    const newAmount = currentAmount < 0 ? -amountNumber : amountNumber;
 
-      if (error) throw error;
-      haptic.success();
-      toast.success('Transaction modifiée');
-      onSuccess?.();
-      onClose();
-    } catch {
-      haptic.error();
-      toast.error('Impossible de modifier la transaction');
-    } finally {
-      setLoading(false);
-    }
+    // Optimistic : on met à jour le cache et on ferme tout de suite
+    patchTransactionInCache(id, { description: newDescription, amount: newAmount });
+    haptic.success();
+    onSuccess?.();
+    onClose();
+
+    updateMutation.mutate({ id, description: newDescription, amount: newAmount });
   };
 
   const handleDelete = () => {
+    if (isBusy) return;
     haptic.warning();
     Alert.alert(
       'Supprimer la transaction',
@@ -98,24 +156,16 @@ export function EditTransactionModal({
         {
           text: 'Supprimer',
           style: 'destructive',
-          onPress: async () => {
-            try {
-              setLoading(true);
-              const { error } = await supabase
-                .from('transactions')
-                .delete()
-                .eq('id', transaction?.id);
-              if (error) throw error;
-              haptic.success();
-              toast.success('Transaction supprimée');
-              onSuccess?.();
-              onClose();
-            } catch {
-              haptic.error();
-              toast.error('Impossible de supprimer la transaction');
-            } finally {
-              setLoading(false);
-            }
+          onPress: () => {
+            if (!transaction) return;
+            const id = transaction.id;
+
+            patchTransactionInCache(id, null);
+            haptic.success();
+            onSuccess?.();
+            onClose();
+
+            deleteMutation.mutate(id);
           },
         },
       ]
@@ -126,7 +176,16 @@ export function EditTransactionModal({
 
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
-      <View style={styles.overlay}>
+      <KeyboardAvoidingView
+        style={styles.overlay}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      >
+        <Pressable
+          style={StyleSheet.absoluteFill}
+          onPress={onClose}
+          accessibilityRole="button"
+          accessibilityLabel="Fermer la fenêtre"
+        />
         <View style={styles.modalContainer}>
           <View style={styles.modalHandle} />
 
@@ -166,10 +225,12 @@ export function EditTransactionModal({
             </View>
 
             <TouchableOpacity
-              style={styles.deleteButton}
+              style={[styles.deleteButton, isBusy && styles.buttonDisabled]}
               onPress={handleDelete}
-              disabled={loading}
               activeOpacity={0.7}
+              disabled={isBusy}
+              accessibilityRole="button"
+              accessibilityLabel="Supprimer la transaction"
             >
               <IconSymbol name="trash" size={16} color={theme.colors.danger} />
               <Text style={styles.deleteButtonText}>Supprimer la transaction</Text>
@@ -177,21 +238,21 @@ export function EditTransactionModal({
 
             <View style={styles.actionRow}>
               <TouchableOpacity
-                style={[styles.button, styles.cancelButton]}
+                style={[styles.button, styles.cancelButton, isBusy && styles.buttonDisabled]}
                 onPress={onClose}
-                disabled={loading}
                 activeOpacity={0.7}
+                disabled={isBusy}
               >
                 <Text style={styles.cancelButtonText}>Annuler</Text>
               </TouchableOpacity>
               <TouchableOpacity
-                style={[styles.button, styles.submitButton]}
+                style={[styles.button, styles.submitButton, isBusy && styles.buttonDisabled]}
                 onPress={handleSave}
-                disabled={loading}
                 activeOpacity={0.85}
+                disabled={isBusy}
               >
-                {loading ? (
-                  <ActivityIndicator color={theme.colors.textOnPrimary} />
+                {isBusy ? (
+                  <ActivityIndicator size="small" color={theme.colors.textOnPrimary} />
                 ) : (
                   <Text style={styles.submitButtonText}>Enregistrer</Text>
                 )}
@@ -199,7 +260,7 @@ export function EditTransactionModal({
             </View>
           </View>
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }
@@ -339,6 +400,9 @@ function makeStyles(theme: ReturnType<typeof useTheme>['theme']) {
       fontSize: 14,
       fontWeight: '700',
       color: colors.textOnPrimary,
+    },
+    buttonDisabled: {
+      opacity: 0.5,
     },
   });
 }

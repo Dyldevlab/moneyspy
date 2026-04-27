@@ -1,6 +1,6 @@
 import { useToast } from '@/contexts/ToastContext';
+import { getErrorMessage, logError } from '@/lib/errors';
 import { haptic } from '@/lib/haptics';
-import { logError } from '@/lib/errors';
 import {
   extractReceiptData,
   pickReceiptImage,
@@ -43,9 +43,9 @@ export function useReceiptScanner() {
       toast.success(parts.length > 0 ? `Ticket scanné : ${parts.join(' · ')}` : 'Ticket scanné');
 
       return { data, imageUri: uri };
-    } catch (err: any) {
+    } catch (err: unknown) {
       haptic.error();
-      const message = err?.message || 'Échec du scan du ticket';
+      const message = getErrorMessage(err);
       toast.error(message);
       logError(err instanceof Error ? err : new Error(message), 'useReceiptScanner');
       return null;

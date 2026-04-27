@@ -143,6 +143,34 @@ export function logError(error: AppError | Error, context?: string): void {
 }
 
 /**
+ * Lance une AppError de type VALIDATION si la condition est falsy.
+ */
+export function assertValid(condition: unknown, message: string): asserts condition {
+  if (!condition) {
+    throw new AppError(message, ErrorType.VALIDATION);
+  }
+}
+
+/**
+ * Garde-fou pour montants : positifs, finis, < 1 milliard.
+ */
+export function validateAmount(amount: number): number {
+  assertValid(Number.isFinite(amount), 'Le montant est invalide.');
+  assertValid(amount > 0, 'Le montant doit être supérieur à 0.');
+  assertValid(amount < 1_000_000_000, 'Le montant est trop élevé.');
+  return amount;
+}
+
+/**
+ * Extrait un message lisible d'une valeur inconnue (catch).
+ */
+export function getErrorMessage(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  if (typeof error === 'string') return error;
+  return 'Une erreur inattendue est survenue.';
+}
+
+/**
  * Hook helper pour gérer les erreurs de manière cohérente
  */
 export function createErrorHandler(setError: (error: string | null) => void, context?: string) {

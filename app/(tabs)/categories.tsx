@@ -2,14 +2,14 @@ import { AddCategoryModal } from "@/components/AddCategoryModal";
 import { CategoryDetailsModal } from "@/components/CategoryDetailsModal";
 import { EmptyState } from "@/components/EmptyState";
 import { ErrorState } from "@/components/ErrorState";
+import { ScrollAwareFab, ScrollAwareFabHandle } from "@/components/ScrollAwareFab";
 import { CategoriesSkeleton } from "@/components/Skeleton";
-import { IconSymbol } from "@/components/ui/icon-symbol";
 import { useTheme } from "@/contexts/ThemeContext";
 import { useToast } from "@/contexts/ToastContext";
 import { useCategories } from "@/hooks/useCategories";
 import { haptic } from "@/lib/haptics";
 import { Category } from "@/lib/supabase";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   Alert,
   FlatList,
@@ -19,6 +19,7 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
+import Animated, { FadeInDown } from "react-native-reanimated";
 
 export default function CategoriesScreen() {
   const { theme } = useTheme();
@@ -31,6 +32,7 @@ export default function CategoriesScreen() {
   const [isDetailsModalVisible, setIsDetailsModalVisible] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState<Category | null>(null);
   const [categoryToEdit, setCategoryToEdit] = useState<Category | null>(null);
+  const fabRef = useRef<ScrollAwareFabHandle>(null);
 
   const getProgressColor = (percentage: number) => {
     if (percentage >= 90) return theme.colors.danger;
@@ -153,6 +155,8 @@ export default function CategoriesScreen() {
         keyExtractor={(item) => item.id}
         contentContainerStyle={styles.listContent}
         ItemSeparatorComponent={() => <View style={styles.separator} />}
+        onScroll={() => fabRef.current?.notifyScroll()}
+        scrollEventThrottle={64}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -162,80 +166,85 @@ export default function CategoriesScreen() {
             progressBackgroundColor={theme.colors.surfaceStrong}
           />
         }
-        renderItem={({ item }) => {
+        renderItem={({ item, index }) => {
           const spent = item.spent || 0;
           const percentage = item.budget > 0 ? (spent / item.budget) * 100 : 0;
           const accentColor = item.color || theme.colors.primary;
           const progressColor = item.color || getProgressColor(percentage);
           const isIncome = item.type === 'income';
+          const remaining = Math.max(item.budget - spent, 0);
 
           return (
+            <Animated.View
+              entering={FadeInDown.duration(320).delay(index * 35).springify().damping(20)}
+            >
             <TouchableOpacity
               onPress={() => handleCategoryPress(item)}
-              activeOpacity={0.85}
+              activeOpacity={0.7}
             >
               <View style={styles.card}>
-                <View
-                  style={[
-                    styles.iconBubble,
-                    { borderColor: accentColor, backgroundColor: accentColor + '15' },
-                  ]}
-                >
-                  <Text style={styles.icon}>{item.icon}</Text>
-                </View>
+                <View style={[styles.accentBar, { backgroundColor: accentColor }]} />
 
-                <View style={styles.cardMiddle}>
-                  <View style={styles.titleRow}>
-                    <Text style={styles.cardTitle} numberOfLines={1}>{item.title}</Text>
-                    {isIncome && (
-                      <View style={[styles.typeBadge, { backgroundColor: theme.colors.successSoft }]}>
-                        <Text style={[styles.typeBadgeText, { color: theme.colors.success }]}>
-                          Revenu
+                <View style={styles.cardBody}>
+                  <View style={styles.cardTopRow}>
+                    <View style={styles.cardTitleBlock}>
+                      <Text style={styles.cardEmoji}>{item.icon}</Text>
+                      <View style={styles.cardTitleText}>
+                        <Text style={styles.cardTitle} numberOfLines={1}>
+                          {item.title}
+                        </Text>
+                        <Text style={styles.cardSubLabel}>
+                          {isIncome ? 'Revenu' : `Budget ${item.budget}€`}
                         </Text>
                       </View>
-                    )}
+                    </View>
+
+                    <View style={styles.cardAmountBlock}>
+                      <Text style={styles.cardAmount}>
+                        {spent.toLocaleString('fr-FR', { maximumFractionDigits: 0 })}€
+                      </Text>
+                      {!isIncome && (
+                        <Text style={[styles.cardPercentage, { color: progressColor }]}>
+                          {percentage.toFixed(0)}%
+                        </Text>
+                      )}
+                    </View>
                   </View>
 
-                  <View style={styles.progressBarContainer}>
-                    <View
-                      style={[
-                        styles.progressBar,
-                        {
-                          width: `${Math.min(percentage, 100)}%`,
-                          backgroundColor: progressColor,
-                        },
-                      ]}
-                    />
-                  </View>
-
-                  <View style={styles.metaRow}>
-                    <Text style={styles.budgetText}>
-                      {spent.toFixed(0)}€ / {item.budget}€
-                    </Text>
-                    <Text style={[styles.percentageText, { color: progressColor }]}>
-                      {percentage.toFixed(0)}%
-                    </Text>
-                  </View>
+                  {!isIncome && (
+                    <>
+                      <View style={styles.progressTrack}>
+                        <View
+                          style={[
+                            styles.progressFill,
+                            {
+                              width: `${Math.min(percentage, 100)}%`,
+                              backgroundColor: progressColor,
+                            },
+                          ]}
+                        />
+                      </View>
+                      <Text style={styles.cardRemaining}>
+                        {remaining > 0
+                          ? `Reste ${remaining.toLocaleString('fr-FR', { maximumFractionDigits: 0 })}€`
+                          : 'Budget dépassé'}
+                      </Text>
+                    </>
+                  )}
                 </View>
-
-                <IconSymbol
-                  name="chevron.right"
-                  size={16}
-                  color={theme.colors.textTertiary}
-                />
               </View>
             </TouchableOpacity>
+            </Animated.View>
           );
         }}
       />
 
-      <TouchableOpacity
-        style={styles.floatingButton}
+      <ScrollAwareFab
+        ref={fabRef}
+        iconName="plus"
+        accessibilityLabel="Ajouter une catégorie"
         onPress={() => handleEditCategory(null)}
-        activeOpacity={0.85}
-      >
-        <IconSymbol name="plus" size={28} color={theme.colors.textOnPrimary} weight="bold" />
-      </TouchableOpacity>
+      />
 
       <AddCategoryModal
         visible={isModalVisible}
@@ -295,79 +304,89 @@ function makeStyles(theme: ReturnType<typeof useTheme>['theme']) {
       paddingBottom: 140,
     },
     separator: {
-      height: spacing.md,
+      height: spacing.sm,
     },
     card: {
       flexDirection: 'row',
-      alignItems: 'center',
-      gap: spacing.lg,
       backgroundColor: colors.surface,
-      borderRadius: radius.lg,
-      padding: spacing.lg,
+      borderRadius: radius.md,
       borderWidth: 1,
       borderColor: colors.border,
+      overflow: 'hidden',
     },
-    iconBubble: {
-      width: 48,
-      height: 48,
-      borderRadius: radius.full,
-      borderWidth: 1.5,
-      justifyContent: 'center',
-      alignItems: 'center',
+    accentBar: {
+      width: 3,
     },
-    icon: {
-      fontSize: 22,
-    },
-    cardMiddle: {
+    cardBody: {
       flex: 1,
-      gap: spacing.xs,
+      paddingVertical: spacing.lg,
+      paddingHorizontal: spacing.lg,
     },
-    titleRow: {
+    cardTopRow: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: spacing.sm,
+      justifyContent: 'space-between',
+      gap: spacing.md,
+    },
+    cardTitleBlock: {
+      flex: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.md,
+    },
+    cardEmoji: {
+      fontSize: 18,
+      opacity: 0.85,
+    },
+    cardTitleText: {
+      flex: 1,
     },
     cardTitle: {
       color: colors.text,
-      fontWeight: '700',
+      fontWeight: '600',
       fontSize: 15,
-      flexShrink: 1,
+      letterSpacing: -0.2,
     },
-    typeBadge: {
-      paddingHorizontal: 8,
-      paddingVertical: 2,
-      borderRadius: radius.xs,
+    cardSubLabel: {
+      color: colors.textTertiary,
+      fontSize: 11,
+      fontWeight: '500',
+      textTransform: 'uppercase',
+      letterSpacing: 0.6,
+      marginTop: 2,
     },
-    typeBadgeText: {
-      fontSize: 10,
+    cardAmountBlock: {
+      alignItems: 'flex-end',
+    },
+    cardAmount: {
+      color: colors.text,
+      fontSize: 20,
+      fontWeight: '700',
+      letterSpacing: -0.5,
+    },
+    cardPercentage: {
+      fontSize: 11,
       fontWeight: '700',
       letterSpacing: 0.3,
+      marginTop: 2,
     },
-    progressBarContainer: {
+    progressTrack: {
       width: '100%',
-      height: 5,
+      height: 3,
       backgroundColor: colors.divider,
-      borderRadius: radius.xs,
+      borderRadius: 2,
       overflow: 'hidden',
-      marginVertical: spacing.xs,
+      marginTop: spacing.md,
     },
-    progressBar: {
+    progressFill: {
       height: '100%',
-      borderRadius: radius.xs,
+      borderRadius: 2,
     },
-    metaRow: {
-      flexDirection: 'row',
-      justifyContent: 'space-between',
-      alignItems: 'center',
-    },
-    budgetText: {
+    cardRemaining: {
       color: colors.textTertiary,
-      fontSize: 12,
+      fontSize: 11,
       fontWeight: '500',
-    },
-    percentageText: {
-      fontSize: 13,
-      fontWeight: '700',
+      marginTop: spacing.sm,
     },
     loadingText: {
       color: colors.text,
